@@ -79,6 +79,35 @@
       "skill": "SKILL.md — 精简入口，触发时加载：概览、核心工作流、硬性规则。",
       "ref": "references/reference.md — 深度参考，按需读取：完整目录、错误码、边界情况。",
       "license": "LICENSE.txt — Apache-2.0，镜像根 LICENSE。"
+    },
+    "items": {
+      "rev-apkleaks": {
+        "desc": "用 95+ 正则规则扫描 APK 中的密钥、API key、令牌和接口端点，覆盖 12 个类别，输出按严重性排序的 JSON 及 has_critical 标志，一步完成分诊。"
+      },
+      "rev-dex-dumper": {
+        "desc": "反汇编并分析 DEX 字节码——列出类、方法、字段和交叉引用，适合逆向混淆的 Android 应用。"
+      },
+      "rev-frida": {
+        "desc": "基于 Frida 的动态插桩：运行时 hook 方法、追踪函数调用、拦截网络流量、绕过证书锁定。"
+      },
+      "rev-idapython": {
+        "desc": "用 Python 自动化 IDA Pro 分析——批量重命名符号、提取结构体、生成交叉引用报告、脚本化反编译输出。"
+      },
+      "rev-ios-dump": {
+        "desc": "从越狱设备 dump 解密后的 IPA 二进制，提取内嵌 plist，分析 entitlements 和 keychain 使用情况。"
+      },
+      "rev-struct": {
+        "desc": "从二进制分析中重建数据结构——推断结构体布局、识别虚表、在 IDA 或 Ghidra 中标注内存布局。"
+      },
+      "rev-symbol": {
+        "desc": "恢复并分析符号表——利用调试信息、DWARF 数据或启发式匹配，将裸二进制映射回源代码符号。"
+      },
+      "rev-u3d-dump": {
+        "desc": "提取 Unity3D 资产：脚本、贴图、网格、音频和 AssetBundle/StreamingAssets 元数据，支持 Android 与 iOS 构建。"
+      },
+      "rev-unicorn-debug": {
+        "desc": "用 Unicorn 引擎模拟 ARM/ARM64/x86 代码——沙箱执行可疑例程、追踪寄存器状态，无需真机即可调试。"
+      }
     }
   },
   "install": {

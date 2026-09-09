@@ -1063,6 +1063,608 @@ def cmd_rule_test(args):
     return _json_response(ok=True, data=data)
 
 
+# ─── rev-dex-dumper ─────────────────────────────────────────────
+
+def cmd_rev_dex_check(args):
+    """Check DEX analysis tool prerequisites (dexdump, baksmali, apktool)."""
+    tools = {
+        "dexdump": "Android SDK build-tools (sdkmanager \'build-tools;34.0.0\')",
+        "baksmali": "https://github.com/JesusFreke/smali/releases",
+        "apktool": "https://apktool.org/",
+        "dex2jar": "https://github.com/pxb1988/dex2jar",
+    }
+    results = {}
+    for tool, install in tools.items():
+        path = shutil.which(tool)
+        results[tool] = {"available": path is not None, "path": path,
+                         "install": install if not path else None}
+    any_ok = any(r["available"] for r in results.values())
+    return _json_response(ok=True, data={
+        "tools": results, "any_available": any_ok,
+        "note": "At least one of dexdump, baksmali, or apktool is required.",
+    })
+
+
+def cmd_rev_dex_list(args):
+    """List classes (and optionally methods) from a DEX file or APK."""
+    target = getattr(args, "file", None) or getattr(args, "target", None)
+    mode = getattr(args, "mode", None) or "classes"
+    if not target:
+        return _json_response(ok=False, error="No file specified", error_code="MISSING_ARG")
+    if not os.path.isfile(target):
+        return _json_response(ok=False, error=f"File not found: {target}", error_code="FILE_NOT_FOUND")
+    start = time.time()
+    if shutil.which("dexdump"):
+        try:
+            r = subprocess.run(["dexdump", "-f", target], capture_output=True, text=True, timeout=60)
+            classes = re.findall(r"Class descriptor\s*:\s*\'(L[^;\']+;)\'", r.stdout)
+            methods = re.findall(r"name\s*:\s*\'([^\']+)\'", r.stdout) if mode == "methods" else []
+            return _json_response(ok=True, data={
+                "file": target, "tool": "dexdump",
+                "class_count": len(classes), "classes": classes[:500],
+                "method_count": len(methods), "methods": methods[:200],
+                "truncated": len(classes) > 500,
+            }, duration_ms=int((time.time()-start)*1000))
+        except Exception:
+            pass
+    if shutil.which("apktool"):
+        tmp = tempfile.mkdtemp(prefix="rev_dex_")
+        try:
+            subprocess.run(["apktool", "d", "-f", "-o", tmp, target],
+                           capture_output=True, text=True, timeout=120)
+            smali_files = [
+                os.path.relpath(os.path.join(r2, f2), tmp)
+                for r2, _, fs in os.walk(tmp) for f2 in fs if f2.endswith(".smali")
+            ]
+            classes = [s.replace("/", ".").replace(".smali", "").lstrip(".") for s in smali_files]
+            return _json_response(ok=True, data={
+                "file": target, "tool": "apktool",
+                "class_count": len(classes), "classes": classes[:500],
+                "output_dir": tmp, "truncated": len(classes) > 500,
+            }, duration_ms=int((time.time()-start)*1000))
+        except Exception:
+            shutil.rmtree(tmp, ignore_errors=True)
+    return _json_response(ok=False,
+        error="No DEX tool available. Install dexdump (Android SDK) or apktool.",
+        error_code="TOOL_NOT_FOUND")
+
+
+def cmd_rev_dex_disasm(args):
+    """Disassemble DEX/APK to smali using baksmali or apktool."""
+    target = getattr(args, "file", None) or getattr(args, "target", None)
+    output_dir = getattr(args, "output_dir", None) or getattr(args, "output", None)
+    if not target:
+        return _json_response(ok=False, error="No file specified", error_code="MISSING_ARG")
+    if not os.path.isfile(target):
+        return _json_response(ok=False, error=f"File not found: {target}", error_code="FILE_NOT_FOUND")
+    start = time.time()
+    if output_dir is None:
+        output_dir = tempfile.mkdtemp(prefix="rev_disasm_")
+    if shutil.which("baksmali"):
+        try:
+            r = subprocess.run(["baksmali", "disassemble", "-o", output_dir, target],
+                               capture_output=True, text=True, timeout=120)
+            if r.returncode == 0:
+                count = sum(1 for r2, _, fs in os.walk(output_dir) for f2 in fs if f2.endswith(".smali"))
+                return _json_response(ok=True, data={
+                    "file": target, "tool": "baksmali",
+                    "output_dir": output_dir, "smali_file_count": count,
+                }, duration_ms=int((time.time()-start)*1000))
+        except Exception:
+            pass
+    if shutil.which("apktool"):
+        try:
+            r = subprocess.run(
+                ["apktool", "d", "-f", "--no-res", "-o", output_dir, target],
+                capture_output=True, text=True, timeout=120)
+            if r.returncode == 0:
+                count = sum(1 for r2, _, fs in os.walk(output_dir) for f2 in fs if f2.endswith(".smali"))
+                return _json_response(ok=True, data={
+                    "file": target, "tool": "apktool",
+                    "output_dir": output_dir, "smali_file_count": count,
+                }, duration_ms=int((time.time()-start)*1000))
+        except Exception:
+            pass
+    return _json_response(ok=False,
+        error="No disassembler found. Install baksmali or apktool.",
+        error_code="TOOL_NOT_FOUND")
+
+
+# ─── rev-frida ─────────────────────────────────────────────
+
+def cmd_rev_frida_check(args):
+    """Check Frida prerequisites (frida-tools CLI + Python package)."""
+    import importlib.util as _ilu
+    cli_tools = {
+        "frida": "pip install frida-tools",
+        "frida-ps": "pip install frida-tools",
+        "frida-trace": "pip install frida-tools",
+        "adb": "Android SDK platform-tools",
+    }
+    results = {}
+    for tool, install in cli_tools.items():
+        path = shutil.which(tool)
+        results[tool] = {"available": path is not None, "path": path,
+                         "install": install if not path else None}
+    results["frida_python"] = {
+        "available": _ilu.find_spec("frida") is not None,
+        "install": "pip install frida",
+    }
+    return _json_response(ok=True, data={
+        "tools": results,
+        "frida_available": results.get("frida", {}).get("available", False),
+    })
+
+
+def cmd_rev_frida_ps(args):
+    """List running processes via frida-ps on a connected device or emulator."""
+    transport = getattr(args, "transport", None) or "usb"
+    host = getattr(args, "host", None)
+    if not shutil.which("frida-ps"):
+        return _json_response(ok=False,
+            error="frida-ps not found. Install: pip install frida-tools",
+            error_code="TOOL_NOT_FOUND")
+    start = time.time()
+    cmd = ["frida-ps"]
+    if transport == "remote" and host:
+        cmd += ["-H", host]
+    else:
+        cmd.append("-U")
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        if r.returncode != 0:
+            return _json_response(ok=False,
+                error=f"frida-ps failed: {r.stderr.strip()}", error_code="FRIDA_ERROR")
+        processes = []
+        for line in r.stdout.strip().splitlines()[1:]:
+            parts = line.split(None, 1)
+            if len(parts) == 2:
+                try:
+                    processes.append({"pid": int(parts[0]), "name": parts[1].strip()})
+                except ValueError:
+                    pass
+        return _json_response(ok=True, data={
+            "transport": transport, "process_count": len(processes), "processes": processes,
+        }, duration_ms=int((time.time()-start)*1000))
+    except subprocess.TimeoutExpired:
+        return _json_response(ok=False,
+            error="frida-ps timed out — is a device connected?", error_code="TIMEOUT")
+    except Exception as e:
+        return _json_response(ok=False, error=str(e), error_code="FRIDA_ERROR")
+
+
+def cmd_rev_frida_hook(args):
+    """Generate a Frida JavaScript hook script template for a class/method."""
+    class_name = getattr(args, "class_name", None) or "com.example.TargetClass"
+    method_name = getattr(args, "method_name", None) or "targetMethod"
+    hook_type = getattr(args, "hook_type", None) or "method"
+    if hook_type == "constructor":
+        script = (
+            f"// Frida hook: {class_name}.<init>\n"
+            f"Java.perform(function() {{\n"
+            f"  var T = Java.use(\'{class_name}\');\n"
+            f"  T.$init.overload().implementation = function() {{\n"
+            f"    console.log(\'[+] {class_name}.<init>\');\n"
+            f"    var r = this.$init(); console.log(\'[+] instance:\', this); return r;\n"
+            f"  }};\n}});"
+        )
+    elif hook_type == "class":
+        script = (
+            f"// Frida: hook all methods of {class_name}\n"
+            f"Java.perform(function() {{\n"
+            f"  var T = Java.use(\'{class_name}\');\n"
+            f"  T.class.getDeclaredMethods().forEach(function(m) {{\n"
+            f"    var n = m.getName();\n"
+            f"    try {{ T[n].overloads.forEach(function(ol) {{\n"
+            f"      ol.implementation = function() {{\n"
+            f"        console.log(\'[+] {class_name}.\' + n, Array.from(arguments));\n"
+            f"        return ol.apply(this, arguments);\n"
+            f"      }};\n"
+            f"    }}); }} catch(e) {{}}\n"
+            f"  }});\n}});"
+        )
+    else:
+        script = (
+            f"// Frida hook: {class_name}.{method_name}\n"
+            f"Java.perform(function() {{\n"
+            f"  var T = Java.use(\'{class_name}\');\n"
+            f"  T.{method_name}.implementation = function() {{\n"
+            f"    console.log(\'[+] {class_name}.{method_name}\', Array.from(arguments));\n"
+            f"    var r = this.{method_name}.apply(this, arguments);\n"
+            f"    console.log(\'    ret:\', r); return r;\n"
+            f"  }};\n}});\n"
+            f"// frida -U -f <package> -l hook.js --no-pause"
+        )
+    return _json_response(ok=True, data={
+        "class": class_name, "method": method_name, "hook_type": hook_type,
+        "script": script,
+        "usage": "frida -U -f <package_name> -l hook.js --no-pause",
+    })
+
+
+# ─── rev-symbol ─────────────────────────────────────────────
+
+def cmd_rev_symbol_check(args):
+    """Check binary analysis tool availability (readelf, nm, objdump)."""
+    tools = {
+        "readelf": "apt install binutils / brew install binutils",
+        "nm": "apt install binutils",
+        "objdump": "apt install binutils",
+        "strings": "apt install binutils",
+        "file": "pre-installed on most systems",
+        "aarch64-linux-gnu-readelf": "apt install binutils-aarch64-linux-gnu",
+    }
+    results = {}
+    for tool, install in tools.items():
+        path = shutil.which(tool)
+        results[tool] = {"available": path is not None, "path": path,
+                         "install": install if not path else None}
+    core_ok = results.get("readelf", {}).get("available") or results.get("nm", {}).get("available")
+    return _json_response(ok=True, data={"tools": results, "core_tools_available": bool(core_ok)})
+
+
+def cmd_rev_symbol_extract(args):
+    """Extract and structure the symbol table from a native binary (readelf/nm)."""
+    target = getattr(args, "file", None) or getattr(args, "target", None)
+    sym_filter = getattr(args, "filter", None) or "all"
+    tool_pref = getattr(args, "tool", None) or "auto"
+    if not target:
+        return _json_response(ok=False, error="No file specified", error_code="MISSING_ARG")
+    if not os.path.isfile(target):
+        return _json_response(ok=False, error=f"File not found: {target}", error_code="FILE_NOT_FOUND")
+    start = time.time()
+    arch = "unknown"
+    if shutil.which("file"):
+        try:
+            arch = subprocess.run(["file", target], capture_output=True, text=True,
+                                   timeout=5).stdout.strip()
+        except Exception:
+            pass
+    readelf = shutil.which("readelf") or shutil.which("aarch64-linux-gnu-readelf")
+    if readelf and tool_pref in ("auto", "readelf"):
+        try:
+            r = subprocess.run([readelf, "-W", "--syms", target],
+                               capture_output=True, text=True, timeout=30)
+            symbols = []
+            for line in r.stdout.splitlines():
+                parts = line.split()
+                if len(parts) >= 8 and parts[0].endswith(":"):
+                    try:
+                        int(parts[0][:-1])
+                        sym = {"index": parts[0][:-1], "value": parts[1], "size": parts[2],
+                               "type": parts[3], "bind": parts[4], "ndx": parts[6],
+                               "name": " ".join(parts[7:])}
+                        if sym_filter == "exported" and sym["ndx"] == "UND":
+                            continue
+                        if sym_filter in ("imported", "undefined") and sym["ndx"] != "UND":
+                            continue
+                        symbols.append(sym)
+                    except (ValueError, IndexError):
+                        pass
+            return _json_response(ok=True, data={
+                "file": target, "arch": arch, "tool": "readelf",
+                "filter": sym_filter, "symbol_count": len(symbols),
+                "symbols": symbols[:1000], "truncated": len(symbols) > 1000,
+            }, duration_ms=int((time.time()-start)*1000))
+        except Exception:
+            pass
+    nm = shutil.which("nm") or shutil.which("aarch64-linux-gnu-nm")
+    if nm and tool_pref in ("auto", "nm"):
+        nm_flags = {"all": [], "exported": ["-g", "--defined-only"],
+                    "imported": ["-u"], "undefined": ["-u"]}
+        try:
+            r = subprocess.run(
+                [nm, "-D", "--demangle"] + nm_flags.get(sym_filter, []) + [target],
+                capture_output=True, text=True, timeout=30)
+            symbols = []
+            for line in r.stdout.splitlines():
+                parts = line.strip().split(None, 2)
+                if len(parts) == 3:
+                    symbols.append({"address": parts[0], "type": parts[1], "name": parts[2]})
+                elif len(parts) == 2:
+                    symbols.append({"address": "", "type": parts[0], "name": parts[1]})
+            return _json_response(ok=True, data={
+                "file": target, "arch": arch, "tool": "nm",
+                "filter": sym_filter, "symbol_count": len(symbols),
+                "symbols": symbols[:1000], "truncated": len(symbols) > 1000,
+            }, duration_ms=int((time.time()-start)*1000))
+        except Exception:
+            pass
+    return _json_response(ok=False,
+        error="No binary analysis tool found. Install binutils: apt install binutils",
+        error_code="TOOL_NOT_FOUND")
+
+
+# ─── rev-ios-dump ─────────────────────────────────────────────
+
+def cmd_rev_ios_check(args):
+    """Check iOS dump prerequisites (frida-ios-dump, class-dump, libimobiledevice)."""
+    import importlib.util as _ilu
+    tools = {
+        "frida-ios-dump": "pip install frida-ios-dump",
+        "class-dump": "brew install class-dump",
+        "iproxy": "brew install libimobiledevice",
+        "frida": "pip install frida-tools",
+    }
+    results = {}
+    for tool, install in tools.items():
+        path = shutil.which(tool)
+        results[tool] = {"available": path is not None, "path": path,
+                         "install": install if not path else None}
+    return _json_response(ok=True, data={
+        "tools": results,
+        "frida_available": results.get("frida", {}).get("available", False),
+        "note": "frida + frida-ios-dump required for decrypted IPA from jailbroken device.",
+    })
+
+
+def cmd_rev_ios_dump_cmd(args):
+    """Generate frida-ios-dump command and step-by-step workflow."""
+    bundle_id = getattr(args, "bundle_id", None) or "com.example.App"
+    output_dir = getattr(args, "output_dir", None) or "/tmp/ios_dump"
+    host = getattr(args, "host", None) or "127.0.0.1"
+    port = getattr(args, "port", None) or 2222
+    return _json_response(ok=True, data={
+        "bundle_id": bundle_id, "output_dir": output_dir, "host": host, "port": port,
+        "setup_cmd": f"iproxy {port} 22 &",
+        "dump_cmd": f"python3 dump.py -H {host} -p {port} -o {output_dir} {bundle_id}",
+        "classdump_cmd": f"class-dump -H -o {output_dir}/headers <decrypted_binary>",
+        "workflow": [
+            "1. Jailbreak device (Dopamine / palera1n / unc0ver)",
+            "2. Install Frida Server on device via Cydia/Sileo (Frida package)",
+            f"3. iproxy {port} 22 &   # forward SSH",
+            f"4. python3 dump.py -H {host} -p {port} -o {output_dir} {bundle_id}",
+            "5. class-dump the decrypted binary for Objective-C headers",
+        ],
+    })
+
+
+# ─── rev-u3d-dump ─────────────────────────────────────────────
+
+def cmd_rev_u3d_identify(args):
+    """Detect Unity version and scripting backend (IL2CPP/Mono) from an APK."""
+    import zipfile
+    target = getattr(args, "file", None) or getattr(args, "target", None) or getattr(args, "apk", None)
+    if not target:
+        return _json_response(ok=False, error="No APK file specified", error_code="MISSING_ARG")
+    if not os.path.isfile(target):
+        return _json_response(ok=False, error=f"File not found: {target}", error_code="FILE_NOT_FOUND")
+    start = time.time()
+    result = {"file": target, "is_unity": False, "scripting_backend": None,
+               "unity_version": None, "evidence": []}
+    try:
+        with zipfile.ZipFile(target, "r") as zf:
+            names = zf.namelist()
+            if any("libil2cpp.so" in n for n in names):
+                result["is_unity"] = True
+                result["scripting_backend"] = "IL2CPP"
+                result["evidence"].append("libil2cpp.so present")
+            if any("libmono" in n for n in names):
+                result["is_unity"] = True
+                result["scripting_backend"] = result["scripting_backend"] or "Mono"
+                result["evidence"].append("libmono.so present")
+            if any("assets/bin/" in n or "unity" in n.lower() for n in names):
+                result["is_unity"] = True
+                result["evidence"].append("Unity assets directory found")
+            for name in names:
+                if "globalgamemanagers" in name.lower():
+                    try:
+                        data = zf.read(name)
+                        m = re.search(rb"(\d+\.\d+\.\d+[a-z]\d+)", data[:1024])
+                        if m:
+                            result["unity_version"] = m.group(1).decode("ascii", errors="ignore")
+                            _uv = result["unity_version"]
+                            result["evidence"].append(f"Version: {_uv}")
+                    except Exception:
+                        pass
+    except zipfile.BadZipFile:
+        return _json_response(ok=False, error="Not a valid APK/ZIP file", error_code="INVALID_APK")
+    except Exception as e:
+        return _json_response(ok=False, error=str(e), error_code="EXTRACTION_ERROR")
+    if result["scripting_backend"] == "IL2CPP":
+        result["next_steps"] = [
+            "Extract libil2cpp.so and global-metadata.dat from APK",
+            "Run: il2cppdumper <libil2cpp.so> <global-metadata.dat> <output_dir>",
+            "Download: https://github.com/Perfare/Il2CppDumper",
+        ]
+    elif result["scripting_backend"] == "Mono":
+        result["next_steps"] = [
+            "Extract Assembly-CSharp.dll from assets/bin/Data/Managed/",
+            "Decompile with dnSpy or ILSpy",
+        ]
+    return _json_response(ok=True, data=result, duration_ms=int((time.time()-start)*1000))
+
+
+def cmd_rev_u3d_check(args):
+    """Check Unity3D reverse engineering tool availability (il2cppdumper, UnityPy)."""
+    import importlib.util as _ilu
+    tools = {
+        "il2cppdumper": "https://github.com/Perfare/Il2CppDumper",
+        "dnspy": "https://github.com/dnSpy/dnSpy",
+        "python3": "pre-installed",
+    }
+    results = {}
+    for tool, install in tools.items():
+        path = shutil.which(tool)
+        results[tool] = {"available": path is not None, "path": path,
+                         "install": install if not path else None}
+    results["UnityPy (python)"] = {
+        "available": _ilu.find_spec("UnityPy") is not None,
+        "install": "pip install UnityPy",
+    }
+    return _json_response(ok=True, data={"tools": results})
+
+
+# ─── rev-unicorn-debug ─────────────────────────────────────────────
+
+def cmd_rev_unicorn_check(args):
+    """Check Unicorn Engine Python package availability."""
+    import importlib.util as _ilu
+    return _json_response(ok=True, data={
+        "tools": {
+            "unicorn": {"available": _ilu.find_spec("unicorn") is not None,
+                        "install": "pip install unicorn"},
+            "capstone": {"available": _ilu.find_spec("capstone") is not None,
+                         "install": "pip install capstone",
+                         "note": "Optional — used for disassembly display"},
+        },
+        "ready": _ilu.find_spec("unicorn") is not None,
+    })
+
+
+def cmd_rev_unicorn_template(args):
+    """Generate a Unicorn Engine emulation boilerplate for the given architecture."""
+    arch = (getattr(args, "arch", None) or "arm64").lower()
+    purpose = getattr(args, "purpose", None) or "emulate a target function"
+    _arch_cfg = {
+        "arm64":  ("UC_ARCH_ARM64", "UC_MODE_ARM",  "unicorn.arm64_const", "UC_ARM64_REG_SP", "UC_ARM64_REG_X0"),
+        "arm":    ("UC_ARCH_ARM",   "UC_MODE_THUMB", "unicorn.arm_const",   "UC_ARM_REG_SP",   "UC_ARM_REG_R0"),
+        "x86":    ("UC_ARCH_X86",   "UC_MODE_32",    "unicorn.x86_const",   "UC_X86_REG_ESP",  "UC_X86_REG_EAX"),
+        "x86_64": ("UC_ARCH_X86",   "UC_MODE_64",    "unicorn.x86_const",   "UC_X86_REG_RSP",  "UC_X86_REG_RAX"),
+    }
+    if arch not in _arch_cfg:
+        return _json_response(ok=False,
+            error="Unknown arch. Choose: " + ", ".join(_arch_cfg), error_code="UNKNOWN_ARCH")
+    uc_arch, uc_mode, const_mod, sp_reg, ret_reg = _arch_cfg[arch]
+    script_lines = [
+        "#!/usr/bin/env python3",
+        "import unicorn, " + const_mod + " as _c",
+        "",
+        "CODE_BASE, STACK_BASE, STACK_SIZE = 0x1000, 0x80000, 0x10000",
+        "CODE = bytes([0x00, 0x00, 0x00, 0x00])  # replace with function bytes",
+        "",
+        "def hook_mem_invalid(uc, access, addr, size, val, _):",
+        "    print(f'[!] Invalid mem {access} @ {addr:#x}')",
+        "    return False",
+        "",
+        "mu = unicorn.Uc(unicorn." + uc_arch + ", unicorn." + uc_mode + ")",
+        "mu.mem_map(CODE_BASE, 0x100000); mu.mem_map(STACK_BASE, STACK_SIZE)",
+        "mu.mem_write(CODE_BASE, CODE)",
+        "mu.reg_write(_c." + sp_reg + ", STACK_BASE + STACK_SIZE // 2)",
+        "mu.hook_add(unicorn.UC_HOOK_MEM_INVALID, hook_mem_invalid)",
+        "",
+        "try:",
+        "    mu.emu_start(CODE_BASE, CODE_BASE + len(CODE))",
+        "    ret = mu.reg_read(_c." + ret_reg + ")",
+        "    print(f'[+] Done. " + ret_reg + " = {ret:#x} ({ret})')",
+        "except unicorn.UcError as e:",
+        "    print(f'[!] {e}')",
+    ]
+    script = "\n".join(script_lines)
+    return _json_response(ok=True, data={
+        "arch": arch, "purpose": purpose, "script": script,
+        "install": "pip install unicorn capstone",
+        "tips": [
+            "Replace CODE with raw function bytes from your disassembler",
+            "Map all memory regions the function touches",
+            "Hook UC_HOOK_CODE for per-instruction tracing (slow)",
+        ],
+    })
+
+
+# ─── rev-idapython ─────────────────────────────────────────────
+
+def cmd_rev_ida_template(args):
+    """Generate an IDAPython script template for common reverse engineering tasks."""
+    task = (getattr(args, "task", None) or "rename").lower()
+    TEMPLATES = {
+        "rename": (
+            "import idc, idautils\n"
+            "PREFIX, NEW_BASE = \'sub_\', \'fn_\'\n"
+            "renamed = 0\n"
+            "for ea in idautils.Functions():\n"
+            "    name = idc.get_func_name(ea)\n"
+            "    if name.startswith(PREFIX):\n"
+            "        idc.set_name(ea, f\'{NEW_BASE}{ea:x}\', idc.SN_FORCE)\n"
+            "        renamed += 1\n"
+            "print(f\'[+] Renamed {renamed} functions\')"
+        ),
+        "xrefs": (
+            "import idaapi, idc, idautils\n"
+            "TARGET = idc.ask_addr(idc.here(), \'Target address:\')\n"
+            "print(f\'[*] XRefs to 0x{TARGET:x} ({idc.get_func_name(TARGET)}):\')\n"
+            "for xref in idautils.XrefsTo(TARGET, idaapi.XREF_ALL):\n"
+            "    fn = idaapi.get_func(xref.frm)\n"
+            "    fname = idc.get_func_name(fn.start_ea) if fn else \'??\' \n"
+            "    print(f\'  0x{xref.frm:x}  in  {fname}\')"
+        ),
+        "strings": (
+            "import idautils, idc\n"
+            "for s in idautils.Strings():\n"
+            "    refs = list(idautils.XrefsTo(s.ea))\n"
+            "    if refs:\n"
+            "        print(f\'  0x{s.ea:x}: {repr(str(s)[:80])}\')\n"
+            "        for r in refs[:3]: print(f\'    <- 0x{r.frm:x} ({idc.get_func_name(r.frm)})\')"
+        ),
+        "struct": (
+            "import idc\n"
+            "sname = \'MyStruct\'\n"
+            "sid = idc.add_struc(0, sname, 0)\n"
+            "idc.add_struc_member(sid, \'field_0\', 0,  idc.FF_DWORD|idc.FF_DATA, -1, 4)\n"
+            "idc.add_struc_member(sid, \'field_4\', 4,  idc.FF_QWORD|idc.FF_DATA, -1, 8)\n"
+            "idc.add_struc_member(sid, \'field_c\', 12, idc.FF_BYTE |idc.FF_DATA, -1, 1)\n"
+            "print(f\'[+] {sname} created, size={idc.get_struc_size(sid)} bytes\')"
+        ),
+        "api_log": (
+            "import idaapi, idc, idautils\n"
+            "for name in [\'recv\',\'send\',\'SSL_read\',\'SSL_write\',\'connect\']:\n"
+            "    ea = idc.get_name_ea_simple(name)\n"
+            "    if ea == idaapi.BADADDR: continue\n"
+            "    print(f\'\\n  {name} @ 0x{ea:x}\')\n"
+            "    for xref in idautils.XrefsTo(ea):\n"
+            "        fn = idaapi.get_func(xref.frm)\n"
+            "        print(f\'    <- 0x{xref.frm:x}  {idc.get_func_name(fn.start_ea) if fn else \'??\'}\')"
+        ),
+    }
+    if task not in TEMPLATES:
+        return _json_response(ok=False,
+            error="Unknown task. Available: " + ", ".join(TEMPLATES),
+            error_code="UNKNOWN_TASK")
+    return _json_response(ok=True, data={
+        "task": task, "script": TEMPLATES[task],
+        "available_tasks": list(TEMPLATES.keys()),
+        "usage": "IDA Pro: File > Script file (Alt+F7), or paste in IDA Python console",
+    })
+
+
+# ─── rev-struct ─────────────────────────────────────────────
+
+def cmd_rev_struct_template(args):
+    """Generate a struct recovery script for gdb, Python, or Frida."""
+    backend = (getattr(args, "backend", None) or "python").lower()
+    TEMPLATES = {
+        "python": (
+            "import struct, json\n"
+            "FIELDS = [(\'magic\',\'I\',0),(\'version\',\'H\',4),(\'flags\',\'H\',6),(\'size\',\'Q\',8)]\n"
+            "def parse(data, base=0):\n"
+            "    return {n: {\'offset\':o,\'value\':(v:=struct.unpack_from(f\'<{f}\',data,o)[0]),\'hex\':hex(v)}\n"
+            "            for n,f,o in FIELDS}\n"
+            "# with open(\'memdump.bin\',\'rb\') as fh: print(json.dumps(parse(fh.read()),indent=2))"
+        ),
+        "gdb": (
+            "#!/bin/bash\n"
+            "gdb --batch -pid $1 \\\n"
+            "  -ex \'x/64xb $2\' -ex \'info symbol $2\' -ex \'ptype \'ClassName\'\' \\\n"
+            "  -ex \'detach\' -ex \'quit\'"
+        ),
+        "frida": (
+            "Java.perform(function() {\n"
+            "  var BASE = ptr(\'0x12345678\');\n"
+            "  [{name:\'magic\',off:0,read:Memory.readU32},{name:\'version\',off:4,read:Memory.readU16}]\n"
+            "  .forEach(function(f){console.log(\'  +\'+f.off+\' \'+f.name+\' = \'+f.read(BASE.add(f.off)));});\n"
+            "});"
+        ),
+    }
+    if backend not in TEMPLATES:
+        return _json_response(ok=False,
+            error="Unknown backend. Choose: " + ", ".join(TEMPLATES),
+            error_code="UNKNOWN_BACKEND")
+    return _json_response(ok=True, data={
+        "backend": backend, "script": TEMPLATES[backend],
+        "available_backends": list(TEMPLATES.keys()),
+    })
+
+
 # ─── mcp ────────────────────────────────────────────────────────
 
 def cmd_mcp(args):
@@ -1137,6 +1739,33 @@ def cmd_mcp(args):
             a.regex = _first("regex", "r")
             a.sample = _first("sample", "s")
             a.severity = _first("severity", "s")
+        elif method in ("rev_dex_list", "rev_dex_disasm", "rev_u3d_identify"):
+            a.file = _first("file", "f", "target", "apk")
+            a.mode = _first("mode")
+            a.output_dir = _first("output_dir", "o", "output")
+        elif method == "rev_symbol_extract":
+            a.file = _first("file", "f", "target")
+            a.filter = _first("filter", "sym_filter")
+            a.tool = _first("tool")
+        elif method == "rev_frida_ps":
+            a.transport = _first("transport")
+            a.host = _first("host", "H")
+        elif method == "rev_frida_hook":
+            a.class_name = _first("class_name", "class", "cls")
+            a.method_name = _first("method_name", "method")
+            a.hook_type = _first("hook_type", "type")
+        elif method == "rev_ios_dump_cmd":
+            a.bundle_id = _first("bundle_id", "bundle")
+            a.output_dir = _first("output_dir", "o", "output")
+            a.host = _first("host", "H")
+            a.port = _first("port", "p")
+        elif method == "rev_unicorn_template":
+            a.arch = _first("arch")
+            a.purpose = _first("purpose")
+        elif method == "rev_ida_template":
+            a.task = _first("task")
+        elif method == "rev_struct_template":
+            a.backend = _first("backend")
         return a
 
     CMD_DISPATCH = {
@@ -1152,6 +1781,30 @@ def cmd_mcp(args):
         "rule_add": cmd_rule_add,
         "rule_remove": cmd_rule_remove,
         "rule_test": cmd_rule_test,
+        # ── rev-dex-dumper ──
+        "rev_dex_check": cmd_rev_dex_check,
+        "rev_dex_list": cmd_rev_dex_list,
+        "rev_dex_disasm": cmd_rev_dex_disasm,
+        # ── rev-frida ──
+        "rev_frida_check": cmd_rev_frida_check,
+        "rev_frida_ps": cmd_rev_frida_ps,
+        "rev_frida_hook": cmd_rev_frida_hook,
+        # ── rev-symbol ──
+        "rev_symbol_check": cmd_rev_symbol_check,
+        "rev_symbol_extract": cmd_rev_symbol_extract,
+        # ── rev-ios-dump ──
+        "rev_ios_check": cmd_rev_ios_check,
+        "rev_ios_dump_cmd": cmd_rev_ios_dump_cmd,
+        # ── rev-u3d-dump ──
+        "rev_u3d_identify": cmd_rev_u3d_identify,
+        "rev_u3d_check": cmd_rev_u3d_check,
+        # ── rev-unicorn-debug ──
+        "rev_unicorn_check": cmd_rev_unicorn_check,
+        "rev_unicorn_template": cmd_rev_unicorn_template,
+        # ── rev-idapython ──
+        "rev_ida_template": cmd_rev_ida_template,
+        # ── rev-struct ──
+        "rev_struct_template": cmd_rev_struct_template,
     }
 
     def handle_request(request):
@@ -1328,6 +1981,165 @@ def cmd_mcp(args):
                         "required": ["regex"],
                     },
                 },
+                # ── rev-dex-dumper tools ──
+                {
+                    "name": "rev_dex_check",
+                    "description": "Check DEX analysis tool prerequisites: dexdump, baksmali, apktool. Returns availability and install instructions.",
+                    "inputSchema": {"type": "object", "properties": {}, "required": []},
+                },
+                {
+                    "name": "rev_dex_list",
+                    "description": "List classes and optionally methods from a DEX file or APK using dexdump or apktool.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "file": {"type": "string", "description": "Path to APK or DEX file"},
+                            "mode": {"type": "string", "description": "What to list: 'classes' (default) or 'methods'", "enum": ["classes", "methods"], "default": "classes"},
+                        },
+                        "required": ["file"],
+                    },
+                },
+                {
+                    "name": "rev_dex_disasm",
+                    "description": "Disassemble DEX/APK to smali bytecode using baksmali or apktool.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "file": {"type": "string", "description": "Path to APK or DEX file"},
+                            "output_dir": {"type": "string", "description": "Output directory for smali files (auto-created if omitted)"},
+                        },
+                        "required": ["file"],
+                    },
+                },
+                # ── rev-frida tools ──
+                {
+                    "name": "rev_frida_check",
+                    "description": "Check Frida prerequisites: frida, frida-ps, frida-trace CLI tools and frida Python package.",
+                    "inputSchema": {"type": "object", "properties": {}, "required": []},
+                },
+                {
+                    "name": "rev_frida_ps",
+                    "description": "List running processes on a connected device via frida-ps. Requires Frida Server running on the device.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "transport": {"type": "string", "description": "Connection transport: 'usb' (default) or 'remote'", "enum": ["usb", "remote"], "default": "usb"},
+                            "host": {"type": "string", "description": "Remote host for remote transport (e.g. '192.168.1.10:27042')"},
+                        },
+                        "required": [],
+                    },
+                },
+                {
+                    "name": "rev_frida_hook",
+                    "description": "Generate a Frida JavaScript hook script template for intercepting a class method at runtime.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "class_name": {"type": "string", "description": "Fully-qualified Java class name (e.g. 'com.example.SecretManager')"},
+                            "method_name": {"type": "string", "description": "Method name to hook"},
+                            "hook_type": {"type": "string", "description": "Hook style: 'method' (single method), 'constructor' ($init), or 'class' (all methods)", "enum": ["method", "constructor", "class"], "default": "method"},
+                        },
+                        "required": [],
+                    },
+                },
+                # ── rev-symbol tools ──
+                {
+                    "name": "rev_symbol_check",
+                    "description": "Check binary analysis tool availability: readelf, nm, objdump, strings (binutils).",
+                    "inputSchema": {"type": "object", "properties": {}, "required": []},
+                },
+                {
+                    "name": "rev_symbol_extract",
+                    "description": "Extract and structure the symbol table from a native .so or ELF binary using readelf or nm.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "file": {"type": "string", "description": "Path to the native binary (.so or ELF)"},
+                            "filter": {"type": "string", "description": "Symbol filter: 'all', 'exported' (defined, non-UND), 'imported' (UND)", "enum": ["all", "exported", "imported", "undefined"], "default": "all"},
+                            "tool": {"type": "string", "description": "Preferred tool: 'auto', 'readelf', or 'nm'", "enum": ["auto", "readelf", "nm"], "default": "auto"},
+                        },
+                        "required": ["file"],
+                    },
+                },
+                # ── rev-ios-dump tools ──
+                {
+                    "name": "rev_ios_check",
+                    "description": "Check iOS dump prerequisites: frida-ios-dump, class-dump, libimobiledevice.",
+                    "inputSchema": {"type": "object", "properties": {}, "required": []},
+                },
+                {
+                    "name": "rev_ios_dump_cmd",
+                    "description": "Generate frida-ios-dump command and step-by-step workflow for extracting a decrypted IPA from a jailbroken iOS device.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "bundle_id": {"type": "string", "description": "App bundle ID (e.g. 'com.example.App')"},
+                            "output_dir": {"type": "string", "description": "Output directory for the dumped IPA", "default": "/tmp/ios_dump"},
+                            "host": {"type": "string", "description": "SSH host (default: 127.0.0.1 via iproxy)"},
+                            "port": {"type": "integer", "description": "SSH port (default: 2222 via iproxy)"},
+                        },
+                        "required": [],
+                    },
+                },
+                # ── rev-u3d-dump tools ──
+                {
+                    "name": "rev_u3d_identify",
+                    "description": "Detect Unity version and scripting backend (IL2CPP vs Mono) by inspecting an APK's contents.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "file": {"type": "string", "description": "Path to the APK file"},
+                        },
+                        "required": ["file"],
+                    },
+                },
+                {
+                    "name": "rev_u3d_check",
+                    "description": "Check Unity3D reverse engineering tool availability: il2cppdumper, UnityPy Python package.",
+                    "inputSchema": {"type": "object", "properties": {}, "required": []},
+                },
+                # ── rev-unicorn-debug tools ──
+                {
+                    "name": "rev_unicorn_check",
+                    "description": "Check Unicorn Engine Python package availability (unicorn, capstone).",
+                    "inputSchema": {"type": "object", "properties": {}, "required": []},
+                },
+                {
+                    "name": "rev_unicorn_template",
+                    "description": "Generate a Unicorn Engine Python emulation boilerplate for the given CPU architecture.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "arch": {"type": "string", "description": "CPU architecture", "enum": ["arm64", "arm", "x86", "x86_64"], "default": "arm64"},
+                            "purpose": {"type": "string", "description": "Brief description of what to emulate (used in script comments)"},
+                        },
+                        "required": [],
+                    },
+                },
+                # ── rev-idapython tools ──
+                {
+                    "name": "rev_ida_template",
+                    "description": "Generate an IDAPython script template for common IDA Pro tasks: rename, xrefs, strings, struct, api_log.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "task": {"type": "string", "description": "Script task", "enum": ["rename", "xrefs", "strings", "struct", "api_log"], "default": "rename"},
+                        },
+                        "required": [],
+                    },
+                },
+                # ── rev-struct tools ──
+                {
+                    "name": "rev_struct_template",
+                    "description": "Generate a struct recovery/parsing script for python, gdb, or frida backends.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "backend": {"type": "string", "description": "Scripting backend", "enum": ["python", "gdb", "frida"], "default": "python"},
+                        },
+                        "required": [],
+                    },
+                },
             ]
             return {"jsonrpc": "2.0", "result": {"tools": tools}, "id": req_id}
 
@@ -1443,6 +2255,36 @@ def cmd_mcp(args):
                         {"name": "apk_path", "description": "Path to the APK file", "required": True},
                     ],
                 },
+                {
+                    "name": "dex-analysis",
+                    "description": "Full DEX/APK bytecode analysis — list classes, disassemble to smali, and identify suspicious patterns",
+                    "arguments": [
+                        {"name": "file", "description": "Path to APK or DEX file to analyze", "required": True},
+                    ],
+                },
+                {
+                    "name": "frida-session",
+                    "description": "Set up a Frida instrumentation session — check prerequisites, list processes, generate hook scripts",
+                    "arguments": [
+                        {"name": "apk_path", "description": "Path to the APK (used to identify target package)", "required": False},
+                        {"name": "class_name", "description": "Class to hook (e.g. com.example.AuthManager)", "required": False},
+                        {"name": "method_name", "description": "Method to hook", "required": False},
+                    ],
+                },
+                {
+                    "name": "symbol-recovery",
+                    "description": "Extract and analyze native library symbols from an APK — exported, imported, and undefined symbols",
+                    "arguments": [
+                        {"name": "apk_path", "description": "Path to APK or native .so binary", "required": True},
+                    ],
+                },
+                {
+                    "name": "ios-security-audit",
+                    "description": "iOS app security audit — check prerequisites, generate dump workflow, analyze binary with class-dump",
+                    "arguments": [
+                        {"name": "bundle_id", "description": "App bundle ID (e.g. com.example.App)", "required": False},
+                    ],
+                },
             ]
             return {"jsonrpc": "2.0", "result": {"prompts": prompts}, "id": req_id}
 
@@ -1515,6 +2357,30 @@ Step 3: Identify dangerous combinations (e.g. CAMERA + INTERNET = photo exfiltra
 Step 4: Assess overall risk and suggest permission reduction""",
                     }},
                 ],
+                "dex-analysis": [
+                    {"role": "user", "content": {
+                        "type": "text",
+                        "text": f"""Perform a full DEX bytecode analysis of '{prompt_args.get("file", "PATH_TO_DEX_OR_APK")}'.\n\nStep 1: Run rev_dex_check to verify tool prerequisites (dexdump/baksmali/apktool)\nStep 2: Run rev_dex_list with mode='classes' to enumerate all classes\nStep 3: Run rev_dex_disasm to decompile to smali bytecode\nStep 4: Search for suspicious patterns in smali:\n  - Native method declarations (native keyword)\n  - Reflection usage (Class.forName, getDeclaredMethod)\n  - Crypto operations (Cipher, SecretKeySpec)\n  - Network operations (OkHttpClient, HttpURLConnection)\nStep 5: Summarize: class count, suspicious patterns found, risk assessment""",
+                    }},
+                ],
+                "frida-session": [
+                    {"role": "user", "content": {
+                        "type": "text",
+                        "text": f"""Set up a Frida dynamic instrumentation session.\n\nStep 1: Run rev_frida_check to verify Frida installation\nStep 2: Run rev_frida_ps to list running processes on the connected device\nStep 3: Run rev_frida_hook with class_name='{prompt_args.get("class_name", "com.example.TargetClass")}' and method_name='{prompt_args.get("method_name", "targetMethod")}'\nStep 4: Provide instructions to inject the hook:\n  frida -U -f <package_name> -l hook.js --no-pause\nStep 5: Describe what to look for in the Frida output (arguments, return values, stack traces)""",
+                    }},
+                ],
+                "symbol-recovery": [
+                    {"role": "user", "content": {
+                        "type": "text",
+                        "text": f"""Extract and analyze native library symbols from '{prompt_args.get("apk_path", "PATH_TO_APK_OR_SO")}'.\n\nStep 1: Run rev_symbol_check to verify readelf/nm availability\nStep 2: Run rev_symbol_extract with filter='exported' to find public API surface\nStep 3: Run rev_symbol_extract with filter='imported' to find dependencies\nStep 4: Identify interesting symbols:\n  - JNI methods (Java_com_* prefix)\n  - Security-sensitive names (encrypt, decrypt, sign, verify, hash)\n  - Network/socket functions\nStep 5: Cross-reference with apkleaks_scan findings for secret exposure risk""",
+                    }},
+                ],
+                "ios-security-audit": [
+                    {"role": "user", "content": {
+                        "type": "text",
+                        "text": f"""Perform an iOS security audit for bundle ID '{prompt_args.get("bundle_id", "com.example.App")}'.\n\nStep 1: Run rev_ios_check to verify prerequisites (Frida, frida-ios-dump, class-dump)\nStep 2: Run rev_ios_dump_cmd to generate the IPA extraction workflow\nStep 3: Walk through the dump procedure step-by-step\nStep 4: After extraction, run class-dump for Objective-C headers\nStep 5: Identify security concerns:\n  - Hardcoded credentials in strings\n  - Insecure NSURLSession configuration\n  - Keychain usage (or lack thereof)\n  - Jailbreak detection bypass opportunities""",
+                    }},
+                ],
             }
 
             if prompt_name not in PROMPT_TEMPLATES:
@@ -1549,6 +2415,30 @@ Step 4: Assess overall risk and suggest permission reduction""",
                 "apkleaks_rule_add": "rule_add",
                 "apkleaks_rule_remove": "rule_remove",
                 "apkleaks_rule_test": "rule_test",
+                # rev-dex-dumper
+                "rev_dex_check": "rev_dex_check",
+                "rev_dex_list": "rev_dex_list",
+                "rev_dex_disasm": "rev_dex_disasm",
+                # rev-frida
+                "rev_frida_check": "rev_frida_check",
+                "rev_frida_ps": "rev_frida_ps",
+                "rev_frida_hook": "rev_frida_hook",
+                # rev-symbol
+                "rev_symbol_check": "rev_symbol_check",
+                "rev_symbol_extract": "rev_symbol_extract",
+                # rev-ios-dump
+                "rev_ios_check": "rev_ios_check",
+                "rev_ios_dump_cmd": "rev_ios_dump_cmd",
+                # rev-u3d-dump
+                "rev_u3d_identify": "rev_u3d_identify",
+                "rev_u3d_check": "rev_u3d_check",
+                # rev-unicorn-debug
+                "rev_unicorn_check": "rev_unicorn_check",
+                "rev_unicorn_template": "rev_unicorn_template",
+                # rev-idapython
+                "rev_ida_template": "rev_ida_template",
+                # rev-struct
+                "rev_struct_template": "rev_struct_template",
             }
             internal_name = MCP_TOOL_MAP.get(tool_name, tool_name)
             if internal_name not in CMD_DISPATCH:

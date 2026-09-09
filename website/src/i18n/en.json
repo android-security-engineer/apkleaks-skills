@@ -79,6 +79,35 @@
       "skill": "SKILL.md — lean entry loaded on trigger: overview, execution flow, hard rules.",
       "ref": "references/reference.md — deep docs read on demand: full catalogs, error codes, edge cases.",
       "license": "LICENSE.txt — Apache-2.0, mirrors root LICENSE per spec."
+    },
+    "items": {
+      "rev-apkleaks": {
+        "desc": "Scan APK for secrets, API keys, tokens, and endpoints with 95+ regex patterns across 12 categories. Outputs severity-sorted JSON with has_critical flag for one-branch triage."
+      },
+      "rev-dex-dumper": {
+        "desc": "Disassemble and analyze DEX bytecode — list classes, methods, fields, and cross-references. Ideal for reverse-engineering obfuscated Android apps."
+      },
+      "rev-frida": {
+        "desc": "Dynamic instrumentation with Frida: hook methods at runtime, trace function calls, intercept network traffic, and bypass certificate pinning."
+      },
+      "rev-idapython": {
+        "desc": "Automate IDA Pro analysis with Python scripts — batch rename symbols, extract structures, generate cross-reference reports, and script decompiler output."
+      },
+      "rev-ios-dump": {
+        "desc": "Dump decrypted IPA binaries from jailbroken devices, extract embedded plists, analyze entitlements and keychain usage."
+      },
+      "rev-struct": {
+        "desc": "Reconstruct data structures from binary analysis — infer struct layouts, identify vtables, and annotate memory layouts in IDA or Ghidra."
+      },
+      "rev-symbol": {
+        "desc": "Recover and analyze symbol tables — map stripped binaries back to source symbols using debug info, DWARF data, or heuristic matching."
+      },
+      "rev-u3d-dump": {
+        "desc": "Extract Unity3D assets: scripts, textures, meshes, audio, and metadata from AssetBundle and StreamingAssets — works on Android and iOS builds."
+      },
+      "rev-unicorn-debug": {
+        "desc": "Emulate ARM/ARM64/x86 code with Unicorn engine — sandbox suspicious routines, trace register states, and debug without a real device."
+      }
     }
   },
   "install": {
