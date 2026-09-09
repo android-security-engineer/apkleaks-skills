@@ -1766,6 +1766,11 @@ def cmd_mcp(args):
             a.task = _first("task")
         elif method == "rev_struct_template":
             a.backend = _first("backend")
+        elif method in ("webapp_start", "webapp_status", "webapp_control"):
+            a.port = _first("port")
+            a.host = _first("host")
+            a.action = _first("action")
+            a.params = params.get("params", {})
         return a
 
     CMD_DISPATCH = {
@@ -2140,6 +2145,50 @@ def cmd_mcp(args):
                         "required": [],
                     },
                 },
+                # ── webapp tools ──
+                {
+                    "name": "apkleaks_webapp_start",
+                    "description": "Start the APKLeaks webapp server. Exposes headless REST API (/api/*) and GUI-control API (/api/ui/*). Must be called before apkleaks_webapp_control.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "port": {"type": "integer", "description": "Server port (default: 7788)"},
+                            "host": {"type": "string", "description": "Bind host (default: 0.0.0.0)"},
+                        },
+                        "required": [],
+                    },
+                },
+                {
+                    "name": "apkleaks_webapp_status",
+                    "description": "Return webapp server status and current UI state (active page, selected file, scan job, results).",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "port": {"type": "integer", "description": "Server port (default: 7788)"},
+                        },
+                        "required": [],
+                    },
+                },
+                {
+                    "name": "apkleaks_webapp_control",
+                    "description": "Drive the webapp GUI programmatically. Actions: navigate (change page), upload (load APK into UI), scan (start scan in UI), export (download results), clear, toast (show notification), state (read UI state).",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "action": {
+                                "type": "string",
+                                "enum": ["navigate", "upload", "scan", "export", "clear", "toast", "state"],
+                                "description": "GUI action: navigate={page}, upload={file_path}, scan={severity?, pattern?}, export={format}, toast={message, type}",
+                            },
+                            "params": {
+                                "type": "object",
+                                "description": "Action-specific parameters",
+                            },
+                            "port": {"type": "integer", "description": "Webapp port (default: 7788)"},
+                        },
+                        "required": ["action"],
+                    },
+                },
             ]
             return {"jsonrpc": "2.0", "result": {"tools": tools}, "id": req_id}
 
@@ -2439,6 +2488,10 @@ Step 4: Assess overall risk and suggest permission reduction""",
                 "rev_ida_template": "rev_ida_template",
                 # rev-struct
                 "rev_struct_template": "rev_struct_template",
+                # webapp
+                "apkleaks_webapp_start": "webapp_start",
+                "apkleaks_webapp_status": "webapp_status",
+                "apkleaks_webapp_control": "webapp_control",
             }
             internal_name = MCP_TOOL_MAP.get(tool_name, tool_name)
             if internal_name not in CMD_DISPATCH:
