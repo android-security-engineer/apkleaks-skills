@@ -1,0 +1,68 @@
+name: Webapp CI/CD
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'webapp/**'
+      - '.github/workflows/webapp.yml'
+  pull_request:
+    paths:
+      - 'webapp/**'
+  workflow_dispatch:
+
+concurrency:
+  group: webapp-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build & type-check webapp
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: webapp/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+        working-directory: webapp
+
+      - name: Type-check (tsc)
+        run: npm run build   # 'build' runs `tsc -b && vite build`
+        working-directory: webapp
+
+      - name: Upload webapp build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: apkleaks-webapp
+          path: webapp/dist
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy to gh-pages branch
+    if: github.ref == 'refs/heads/master'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: apkleaks-webapp
+          path: webapp/dist
+
+      - name: Deploy webapp/dist to gh-pages branch
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: webapp/dist
+          publish_branch: gh-pages
+          # Keep the branch clean for webapp only; website uses the
+          # Actions-based Pages deployment (deploy-pages.yml), so no conflict.
+          allow_empty_commit: true
+          force_orphan: true

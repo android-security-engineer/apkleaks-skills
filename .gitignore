@@ -6,4 +6,5 @@ dist/
 venv/
 __pycache__/
 website/dist/
-website/node_modules/
+website/node_modules/*.tsbuildinfo
+*.tsbuildinfo

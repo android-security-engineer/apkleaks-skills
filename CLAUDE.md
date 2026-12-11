@@ -27,7 +27,7 @@ The plugin manifest's MCP server launches via `uv` with `${CLAUDE_PLUGIN_ROOT}` 
 - `config/regexes.json` — 95+ regex pattern definitions across 12 categories
 - `plugin.json` — **root plugin manifest** — the canonical top-level marker that "this repo is a plugin/skills package" (mirrors `.claude-plugin/plugin.json`; same layout as `tanweai/pua`). **A skills repo is marked by a root `plugin.json`, NOT a root `SKILL.md`.**
 - `.claude-plugin/plugin.json` — plugin manifest (metadata + bundled `apkleaks` MCP server via `${CLAUDE_PLUGIN_ROOT}`)
-- `.claude-plugin/marketplace.json` — marketplace listing (plugin `source: "./"`) so the repo is `/plugin marketplace add`-able
+- `.claude-plugin/marketplace.json` — marketplace listing (plugin `source: archive` → Release zip) so the repo is `/plugin marketplace add`-able
 - `skills/<name>/` — 9 auto-discovered, progressive-disclosure skills, each laid out per the canonical `anthropics/skills` anatomy: `SKILL.md` + `references/reference.md` (deep docs) + `LICENSE.txt`. **`SKILL.md` files live here, never at the repo root** (per the `tanweai/pua` convention).
 - `SKILL.md` + `references/reference.md` (root) — **optional extra**: lets the whole repo also be consumed as a single drop-in skill (`name: apkleaks`). Not required by the plugin/skills layout; pua has no root `SKILL.md`.
 - `.claude/settings.json` — manual MCP wiring for local development on this repo

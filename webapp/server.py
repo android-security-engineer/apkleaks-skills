@@ -19,22 +19,20 @@ Default port: 7788  (override with --port)
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import os
+import subprocess
 import sys
+import tempfile
 import time
 import uuid
-import argparse
-import subprocess
-import tempfile
-import shutil
 from typing import Any, Optional
 
 import uvicorn
-from fastapi import FastAPI, UploadFile, File, WebSocket, WebSocketDisconnect, HTTPException, Query
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -58,11 +56,11 @@ def _run_cli(*args: str, timeout: int = 300) -> dict:
 
 # ── in-memory state ───────────────────────────────────────────────────────────
 _ui_state: dict[str, Any] = {
-    "page": "home",          # current page shown in the frontend
-    "upload": None,          # last uploaded file info
-    "scan_job": None,        # active or last scan job id
-    "results": None,         # last scan results
-    "toast": None,           # notification message for the frontend
+    "page": "home",  # current page shown in the frontend
+    "upload": None,  # last uploaded file info
+    "scan_job": None,  # active or last scan job id
+    "results": None,  # last scan results
+    "toast": None,  # notification message for the frontend
 }
 _jobs: dict[str, dict] = {}  # job_id -> job info + result
 _ws_clients: set[WebSocket] = set()
@@ -115,6 +113,7 @@ async def ws_endpoint(websocket: WebSocket):
 # ── Headless API  (/api/*)
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 @app.get("/api/version")
 def api_version():
     """Return APKLeaks version."""
@@ -142,14 +141,19 @@ def api_patterns(verbose: bool = Query(False)):
 @app.post("/api/upload")
 async def api_upload(file: UploadFile = File(...)):
     """Upload an APK file for scanning. Returns a file_id to use in /api/scan."""
-    if not file.filename.endswith(".apk"):
+    if not (file.filename or "").endswith(".apk"):
         raise HTTPException(400, "Only .apk files are accepted")
     file_id = str(uuid.uuid4())
     dest = os.path.join(_tmp_dir, f"{file_id}.apk")
     with open(dest, "wb") as f:
         f.write(await file.read())
-    info = {"file_id": file_id, "filename": file.filename, "path": dest,
-            "size": os.path.getsize(dest), "uploaded_at": time.time()}
+    info = {
+        "file_id": file_id,
+        "filename": file.filename,
+        "path": dest,
+        "size": os.path.getsize(dest),
+        "uploaded_at": time.time(),
+    }
     _jobs[file_id] = {"type": "upload", "info": info}
     return {"ok": True, "data": info}
 
@@ -166,8 +170,8 @@ async def api_info(file_id: str = Query(..., description="file_id from /api/uplo
 
 class ScanRequest(BaseModel):
     file_id: str
-    severity: Optional[str] = None     # critical/high/medium/low/info
-    pattern: Optional[str] = None      # regex filter
+    severity: Optional[str] = None  # critical/high/medium/low/info
+    pattern: Optional[str] = None  # regex filter
     json_output: bool = False
 
 
@@ -240,6 +244,7 @@ async def api_rule_test(name: str = Query("test_rule"), regex: str = Query(...),
 # Controls what the browser frontend displays / does.
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 @app.get("/api/ui/state")
 def ui_get_state():
     """Return the current UI state snapshot (page, active file, scan job, etc.)."""
@@ -247,7 +252,7 @@ def ui_get_state():
 
 
 class NavigateRequest(BaseModel):
-    page: str   # "home" | "scan" | "patterns" | "history" | "rules"
+    page: str  # "home" | "scan" | "patterns" | "history" | "rules"
 
 
 @app.post("/api/ui/navigate")
@@ -263,7 +268,7 @@ async def ui_navigate(req: NavigateRequest):
 
 
 class UploadToUIRequest(BaseModel):
-    file_id: str    # must have been uploaded via /api/upload first
+    file_id: str  # must have been uploaded via /api/upload first
     navigate_to_scan: bool = True
 
 
@@ -284,7 +289,7 @@ async def ui_upload(req: UploadToUIRequest):
 
 
 class TriggerRequest(BaseModel):
-    action: str             # "scan" | "export_json" | "export_csv" | "clear" | "show_results"
+    action: str  # "scan" | "export_json" | "export_csv" | "clear" | "show_results"
     params: dict = {}
 
 
@@ -340,7 +345,7 @@ async def ui_trigger(req: TriggerRequest):
 
 class ToastRequest(BaseModel):
     message: str
-    type: str = "info"   # "info" | "success" | "warning" | "error"
+    type: str = "info"  # "info" | "success" | "warning" | "error"
     duration: int = 4000
 
 
@@ -359,9 +364,12 @@ _frontend_build = os.path.join(_HERE, "dist")
 if os.path.isdir(_frontend_build):
     app.mount("/", StaticFiles(directory=_frontend_build, html=True), name="frontend")
 else:
+
     @app.get("/")
     def root():
-        return {"message": "APKLeaks webapp running. Frontend not built yet — run: cd webapp && npm install && npm run build"}
+        return {
+            "message": "APKLeaks webapp running. Frontend not built yet — run: cd webapp && npm install && npm run build"
+        }
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -374,9 +382,8 @@ if __name__ == "__main__":
     parser.add_argument("--reload", action="store_true")
     args = parser.parse_args()
     print(f"[APKLeaks Webapp] Listening on http://{args.host}:{args.port}")
-    print(f"[APKLeaks Webapp] Headless API:    /api/*")
-    print(f"[APKLeaks Webapp] GUI-control API: /api/ui/*")
+    print("[APKLeaks Webapp] Headless API:    /api/*")
+    print("[APKLeaks Webapp] GUI-control API: /api/ui/*")
     print(f"[APKLeaks Webapp] WebSocket:       ws://{args.host}:{args.port}/ws")
     print(f"[APKLeaks Webapp] Docs:            http://{args.host}:{args.port}/docs")
-    uvicorn.run("server:app", host=args.host, port=args.port, reload=args.reload,
-                app_dir=_HERE)
+    uvicorn.run("server:app", host=args.host, port=args.port, reload=args.reload, app_dir=_HERE)

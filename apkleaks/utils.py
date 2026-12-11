@@ -2,7 +2,9 @@
 import os
 import re
 import sys
+
 from apkleaks.colors import color as col
+
 
 class util:
 	@staticmethod

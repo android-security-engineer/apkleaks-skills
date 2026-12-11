@@ -279,7 +279,7 @@ apkleaks-skills/
 ├── plugin.json                 # top-level plugin manifest (metadata + MCP server)
 ├── .claude-plugin/
 │   ├── plugin.json             # bundled-plugin manifest (uses ${CLAUDE_PLUGIN_ROOT})
-│   └── marketplace.json        # marketplace listing (source: "./") — /plugin marketplace add-able
+│   └── marketplace.json        # marketplace listing (source: archive → Release zip) — /plugin marketplace add-able
 ├── skills/                     # 9 auto-discovered rev-* skills
 │   └── rev-apkleaks/
 │       ├── SKILL.md            # lean entry point (loads on trigger)
@@ -319,6 +319,27 @@ The repo ships a `.claude-plugin/` manifest, so Claude Code can install it as a 
 ```
 
 The MCP server launches via `uv` from the plugin's install directory (the manifest uses `${CLAUDE_PLUGIN_ROOT}` so the path resolves wherever the plugin lands). Skills are auto-discovered from `skills/` — no further wiring.
+
+### Install from GitHub Release
+
+Each tagged release bundles the plugin as a self-contained zip archive (`apkleaks-plugin.zip`) uploaded to the GitHub Release. The marketplace manifest points at that asset via an `archive` plugin source, so installing pulls the zip over HTTPS — **no git or npm on the target machine** (requires Claude Code ≥ v2.1.224). Three ways to install from a Release:
+
+1. **Marketplace (recommended)** — the manifest's `source` is `archive` → `releases/latest/download/apkleaks-plugin.zip`:
+
+   ```text
+   /plugin marketplace add android-security-engineer/apkleaks-skills
+   /plugin install apkleaks
+   ```
+
+2. **One-off / testing** — load the archive directly for the current session, no marketplace registration:
+
+   ```text
+   claude --plugin-url https://github.com/android-security-engineer/apkleaks-skills/releases/latest/download/apkleaks-plugin.zip
+   ```
+
+3. **Manual** — download the zip and unpack it into `~/.claude/plugins/`, or into `~/.claude/skills/` to consume the repo as a single skill.
+
+> **Prerequisite:** the `archive` source needs Claude Code ≥ v2.1.224. If no Release has been cut yet, the archive URL returns 404 — cut a Release first (push a `v*` tag), then install.
 
 ### Alternative: wire the MCP server manually
 

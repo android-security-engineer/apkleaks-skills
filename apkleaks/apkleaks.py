@@ -8,11 +8,10 @@ import shutil
 import sys
 import tempfile
 import threading
-
 from contextlib import closing
-from shutil import which
 from pathlib import Path
 from shlex import quote
+from shutil import which
 from urllib.request import urlopen
 from zipfile import ZipFile
 
@@ -20,6 +19,7 @@ from pyaxmlparser import APK
 
 from apkleaks.colors import color as col
 from apkleaks.utils import util
+
 
 class APKLeaks:
 	def __init__(self, args):

@@ -1,0 +1,50 @@
+name: Lint & Type-check & Test
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'apkleaks/**'
+      - 'apkleaks-ai-cli.py'
+      - 'apkleaks.py'
+      - 'scripts/**'
+      - 'webapp/server.py'
+      - 'tests/**'
+      - 'config/**'
+      - 'requirements*.txt'
+      - 'pyproject.toml'
+      - '.pre-commit-config.yaml'
+      - '.github/workflows/lint.yml'
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: ruff + black + mypy + pytest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint with ruff
+        run: ruff check apkleaks/ apkleaks-ai-cli.py apkleaks.py webapp/server.py tests/ scripts/
+
+      - name: Format check with black
+        run: black --check apkleaks-ai-cli.py webapp/server.py tests/ scripts/
+
+      - name: Type check with mypy
+        run: mypy apkleaks/ webapp/server.py tests/
+
+      - name: Run tests (pytest)
+        run: pytest

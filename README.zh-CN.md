@@ -279,7 +279,7 @@ apkleaks-skills/
 ├── plugin.json                 # 顶层插件清单（元数据 + MCP 服务器）
 ├── .claude-plugin/
 │   ├── plugin.json             # 内置插件清单（使用 ${CLAUDE_PLUGIN_ROOT}）
-│   └── marketplace.json        # marketplace 列表（source: "./"）——可被 /plugin marketplace add
+│   └── marketplace.json        # marketplace 列表（source: archive → Release zip）——可被 /plugin marketplace add
 ├── skills/                     # 9 个自动发现的 rev-* skill
 │   └── rev-apkleaks/
 │       ├── SKILL.md            # 精简入口（触发时加载）
@@ -319,6 +319,27 @@ apkleaks-skills/
 ```
 
 MCP 服务器通过 `uv` 从插件的安装目录启动（清单使用 `${CLAUDE_PLUGIN_ROOT}`，因此无论插件落在哪里路径都能解析）。skill 从 `skills/` 自动发现，无需额外配置。
+
+### 通过 GitHub Release 安装
+
+每次打 tag 发布时，CI 会把插件打包成自包含的 zip 归档（`apkleaks-plugin.zip`）上传到该次 Release。`marketplace.json` 里插件的 `source` 是 `archive` 类型，指向这个资产——因此安装时通过 HTTPS 下载 zip 即可，**目标机器上不需要装 git 或 npm**（要求 Claude Code ≥ v2.1.224）。从 Release 安装有三种方式：
+
+1. **marketplace（推荐）**——清单的 `source` 为 `archive`，指向 `releases/latest/download/apkleaks-plugin.zip`：
+
+   ```text
+   /plugin marketplace add android-security-engineer/apkleaks-skills
+   /plugin install apkleaks
+   ```
+
+2. **临时 / 测试**——不经 marketplace，直接把归档在当前会话加载：
+
+   ```text
+   claude --plugin-url https://github.com/android-security-engineer/apkleaks-skills/releases/latest/download/apkleaks-plugin.zip
+   ```
+
+3. **手动**——下载 zip 解压到 `~/.claude/plugins/`；或解压到 `~/.claude/skills/`，把整个仓库当作单个 skill 使用。
+
+> **前提：** `archive` 源要求 Claude Code ≥ v2.1.224。如果还没打过 tag 产生 Release，归档 URL 会返回 404——先打 `v*` tag 发布，再安装。
 
 ### 备选：手动接入 MCP 服务器
 

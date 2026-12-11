@@ -7,6 +7,7 @@ from pathlib import Path
 from apkleaks.apkleaks import APKLeaks
 from apkleaks.colors import color as col
 
+
 def header():
 	try:
 		from importlib import metadata

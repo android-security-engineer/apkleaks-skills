@@ -27,6 +27,12 @@ setup-venv: setup
 build-package:
 	@$(PYTHON) -m build
 
+# Bundle the installable Claude Code plugin archive (dist/apkleaks-plugin.zip),
+# the same artifact the release.yml CI cuts on a v* tag. Use before releasing
+# to preview what the GitHub Release will ship.
+package-plugin:
+	@$(PYTHON) scripts/package-plugin.py
+
 check-package:
 	@$(PYTHON) -m twine check dist/$(PACKAGE)*
 

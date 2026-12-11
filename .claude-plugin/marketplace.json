@@ -9,8 +9,12 @@
   "plugins": [
     {
       "name": "apkleaks",
-      "source": "./",
-      "description": "Scan Android APKs for secrets, API keys, tokens and endpoints (95+ patterns across 12 categories), with a bundled MCP server and 9 rev-* reverse-engineering skills."
+      "source": {
+        "source": "archive",
+        "url": "https://github.com/android-security-engineer/apkleaks-skills/releases/latest/download/apkleaks-plugin.zip"
+      },
+      "version": "2.6.3",
+      "description": "Scan Android APKs for secrets, API keys, tokens and endpoints (95+ patterns across 12 categories), with a bundled MCP server and 9 rev-* reverse-engineering skills. Installs from the GitHub Release zip archive — no git or npm needed on the target machine (Claude Code >= v2.1.224)."
     }
   ]
 }

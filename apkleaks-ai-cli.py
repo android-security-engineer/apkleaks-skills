@@ -23,21 +23,23 @@ Subcommands:
 """
 
 import argparse
-import json
-import os
-import sys
+import importlib.util
 import io
-import shutil
-import tempfile
-import subprocess
-import re
+import json
 import logging
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import time
 
 # Lazy import — MCP lifecycle (initialize/ping) works without heavy deps.
 # Only actual subcommands (scan/info/etc) need APKLeaks and utils.
 _APKLeaks = None
 _util = None
+
 
 def _ensure_imports():
     """Import heavy dependencies only when needed (scan, info, decompile, etc).
@@ -47,12 +49,12 @@ def _ensure_imports():
     if _APKLeaks is not None:
         return
     try:
-        from apkleaks.apkleaks import APKLeaks
         from apkleaks import utils as util
+        from apkleaks.apkleaks import APKLeaks
     except ImportError:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        from apkleaks.apkleaks import APKLeaks
         from apkleaks import utils as util
+        from apkleaks.apkleaks import APKLeaks
     _APKLeaks = APKLeaks
     _util = util
 
@@ -60,61 +62,101 @@ def _ensure_imports():
 VERSION = "1.0.0"
 
 SEVERITY_MAP = {
-    "Amazon_AWS_Access_Key_ID": "critical", "Amazon_AWS_S3_Bucket": "critical",
-    "AWS_API_Key": "critical", "Artifactory_API_Token": "high",
-    "Artifactory_Password": "critical", "Authorization_Basic": "critical",
-    "Authorization_Bearer": "critical", "Basic_Auth_Credentials": "critical",
-    "Cloudinary_Basic_Auth": "high", "DEFCON_CTF_Flag": "info",
-    "Discord_BOT_Token": "high", "Facebook_Access_Token": "high",
-    "Facebook_ClientID": "medium", "Facebook_OAuth": "high",
-    "Facebook_Secret_Key": "critical", "Firebase": "high",
-    "Generic_API_Key": "medium", "Generic_Secret": "medium",
-    "GitHub": "high", "GitHub_Access_Token": "critical",
-    "Google_API_Key": "high", "Google_Cloud_Platform_OAuth": "high",
+    "Amazon_AWS_Access_Key_ID": "critical",
+    "Amazon_AWS_S3_Bucket": "critical",
+    "AWS_API_Key": "critical",
+    "Artifactory_API_Token": "high",
+    "Artifactory_Password": "critical",
+    "Authorization_Basic": "critical",
+    "Authorization_Bearer": "critical",
+    "Basic_Auth_Credentials": "critical",
+    "Cloudinary_Basic_Auth": "high",
+    "DEFCON_CTF_Flag": "info",
+    "Discord_BOT_Token": "high",
+    "Facebook_Access_Token": "high",
+    "Facebook_ClientID": "medium",
+    "Facebook_OAuth": "high",
+    "Facebook_Secret_Key": "critical",
+    "Firebase": "high",
+    "Generic_API_Key": "medium",
+    "Generic_Secret": "medium",
+    "GitHub": "high",
+    "GitHub_Access_Token": "critical",
+    "Google_API_Key": "high",
+    "Google_Cloud_Platform_OAuth": "high",
     "Google_Cloud_Platform_Service_Account": "critical",
-    "Google_OAuth_Access_Token": "high", "HackerOne_CTF_Flag": "info",
-    "HackTheBox_CTF_Flag": "info", "TryHackMe_CTF_Flag": "info",
-    "Heroku_API_Key": "high", "IP_Address": "low",
-    "JSON_Web_Token": "high", "LinkFinder": "medium",
-    "Mac_Address": "low", "MailChimp_API_Key": "high",
-    "Mailgun_API_Key": "high", "Mailto": "low",
-    "Password_in_URL": "critical", "PayPal_Braintree_Access_Token": "critical",
-    "PGP_private_key_block": "critical", "Picatic_API_Key": "high",
-    "RSA_Private_Key": "critical", "Slack_Token": "high",
-    "Slack_Webhook": "medium", "Square_Access_Token": "critical",
-    "Square_OAuth_Secret": "critical", "SSH_DSA_Private_Key": "critical",
-    "SSH_EC_Private_Key": "critical", "Stripe_API_Key": "critical",
-    "Stripe_Restricted_API_Key": "critical", "Twilio_API_Key": "high",
-    "Twitter_Access_Token": "high", "Twitter_ClientID": "medium",
-    "Twitter_OAuth": "high", "Twitter_Secret_Key": "critical",
+    "Google_OAuth_Access_Token": "high",
+    "HackerOne_CTF_Flag": "info",
+    "HackTheBox_CTF_Flag": "info",
+    "TryHackMe_CTF_Flag": "info",
+    "Heroku_API_Key": "high",
+    "IP_Address": "low",
+    "JSON_Web_Token": "high",
+    "LinkFinder": "medium",
+    "Mac_Address": "low",
+    "MailChimp_API_Key": "high",
+    "Mailgun_API_Key": "high",
+    "Mailto": "low",
+    "Password_in_URL": "critical",
+    "PayPal_Braintree_Access_Token": "critical",
+    "PGP_private_key_block": "critical",
+    "Picatic_API_Key": "high",
+    "RSA_Private_Key": "critical",
+    "Slack_Token": "high",
+    "Slack_Webhook": "medium",
+    "Square_Access_Token": "critical",
+    "Square_OAuth_Secret": "critical",
+    "SSH_DSA_Private_Key": "critical",
+    "SSH_EC_Private_Key": "critical",
+    "Stripe_API_Key": "critical",
+    "Stripe_Restricted_API_Key": "critical",
+    "Twilio_API_Key": "high",
+    "Twitter_Access_Token": "high",
+    "Twitter_ClientID": "medium",
+    "Twitter_OAuth": "high",
+    "Twitter_Secret_Key": "critical",
     # ── Cloud Providers ──
     "Microsoft_Azure_Client_Secret": "critical",
     "Microsoft_Azure_Connection_String": "critical",
-    "DigitalOcean_API_Token": "critical", "DigitalOcean_OAuth_Token": "high",
-    "Alibaba_Access_Key_ID": "critical", "Alibaba_Access_Key_Secret": "critical",
-    "Tencent_Cloud_Secret_ID": "critical", "Tencent_Cloud_Secret_Key": "critical",
+    "DigitalOcean_API_Token": "critical",
+    "DigitalOcean_OAuth_Token": "high",
+    "Alibaba_Access_Key_ID": "critical",
+    "Alibaba_Access_Key_Secret": "critical",
+    "Tencent_Cloud_Secret_ID": "critical",
+    "Tencent_Cloud_Secret_Key": "critical",
     # ── AI/LLM Providers ──
-    "OpenAI_API_Key": "critical", "Anthropic_API_Key": "critical",
+    "OpenAI_API_Key": "critical",
+    "Anthropic_API_Key": "critical",
     # ── Messaging/Communication ──
-    "SendGrid_API_Key": "critical", "Telegram_BOT_Token": "high",
+    "SendGrid_API_Key": "critical",
+    "Telegram_BOT_Token": "high",
     "Twilio_Account_SID": "high",
     # ── E-Commerce/Payment ──
-    "Shopify_Access_Token": "critical", "Shopify_Custom_App_Access_Token": "critical",
-    "Stripe_Public_Key": "medium", "Stripe_Test_API_Key": "medium",
+    "Shopify_Access_Token": "critical",
+    "Shopify_Custom_App_Access_Token": "critical",
+    "Stripe_Public_Key": "medium",
+    "Stripe_Test_API_Key": "medium",
     # ── Storage/File ──
     "Dropbox_API_Key": "high",
     # ── DevOps/CI/CD ──
-    "GitHub_OAuth_Access_Token": "critical", "GitHub_Personal_Access_Token": "critical",
-    "GitHub_Fine_Grained_PAT": "critical", "GitLab_Personal_Access_Token": "critical",
-    "NuGet_API_Key": "high", "NPM_Access_Token": "high",
+    "GitHub_OAuth_Access_Token": "critical",
+    "GitHub_Personal_Access_Token": "critical",
+    "GitHub_Fine_Grained_PAT": "critical",
+    "GitLab_Personal_Access_Token": "critical",
+    "NuGet_API_Key": "high",
+    "NPM_Access_Token": "high",
     "Buildkite_API_Token": "high",
     # ── Observability/Monitoring ──
-    "Sentry_DSN": "high", "Datadog_API_Key": "high", "NewRelic_API_Key": "high",
+    "Sentry_DSN": "high",
+    "Datadog_API_Key": "high",
+    "NewRelic_API_Key": "high",
     # ── CDN/Edge ──
-    "Cloudflare_API_Key": "critical", "Cloudflare_Origin_CA_Key": "critical",
+    "Cloudflare_API_Key": "critical",
+    "Cloudflare_Origin_CA_Key": "critical",
     "Fastly_API_Token": "high",
     # ── Hosting/Serverless ──
-    "Vercel_Access_Token": "high", "Netlify_Access_Token": "high",
+    "Vercel_Access_Token": "high",
+    "Netlify_Access_Token": "high",
     "Heroku_OAuth_Token": "high",
     # ── Identity/Auth ──
     "Okta_API_Token": "critical",
@@ -123,8 +165,10 @@ SEVERITY_MAP = {
     # ── Google Extended ──
     "Google_Recaptcha_Secret": "high",
     # ── Generic Patterns (Android-focused) ──
-    "Generic_Token": "medium", "Generic_Password": "critical",
-    "Private_Key_Generic": "critical", "Android_Keystore_Password": "critical",
+    "Generic_Token": "medium",
+    "Generic_Password": "critical",
+    "Private_Key_Generic": "critical",
+    "Android_Keystore_Password": "critical",
     # ── Other ──
     "Linear_API_Key": "high",
 }
@@ -154,7 +198,6 @@ EXPLANATIONS = {
     # ── Messaging / Communication ──
     "SendGrid_API_Key": "SendGrid API keys (SG. prefix) provide access to send emails on behalf of the account. Leaked keys can be used to send phishing emails or spam. Revoke at app.sendgrid.com/settings/api-keys.",
     "Telegram_BOT_Token": "Telegram bot tokens (format: <bot_id>:AA...) allow full control of the bot — sending/receiving messages, accessing group chats. Revoke via @BotFather on Telegram.",
-    "Twilio_API_Key": "Twilio API keys (SK prefix) authenticate to the Twilio API for SMS, voice, and other communications. Revoke at twilio.com/console.",
     "Twilio_Account_SID": "Twilio Account SIDs (AC prefix) identify the account. Combined with an auth token, grants full access. Check for accompanying credentials.",
     "Twitter_Access_Token": "Twitter/X access tokens provide API access to post tweets, read DMs, and manage the account. Leaked tokens allow full account takeover. Revoke at developer.x.com/en/portal/dashboard.",
     "Twitter_ClientID": "Twitter/X client IDs identify the application. Not a secret alone, but combined with a leaked client secret, allows API impersonation. Verify no secret is also exposed.",
@@ -279,6 +322,7 @@ FILE_TYPE_EXTENSIONS = {
 
 # ─── Helpers ────────────────────────────────────────────────────
 
+
 def _json_response(ok=True, data=None, error=None, error_code=None, duration_ms=None):
     resp = {"ok": ok, "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     if duration_ms is not None:
@@ -315,22 +359,33 @@ def _classify_findings(results_list):
         severity = _get_severity(name)
         matches = result.get("matches", [])
         severity_counts[severity] += len(matches)
-        classified.append({
-            "name": name, "severity": severity,
-            "match_count": len(matches), "matches": matches,
-        })
+        classified.append(
+            {
+                "name": name,
+                "severity": severity,
+                "match_count": len(matches),
+                "matches": matches,
+            }
+        )
     classified.sort(key=lambda x: SEVERITY_ORDER.get(x["severity"], 3))
     total = sum(severity_counts.values())
     return {
-        "total_findings": total, "severity_counts": severity_counts,
-        "has_critical": severity_counts["critical"] > 0, "results": classified,
+        "total_findings": total,
+        "severity_counts": severity_counts,
+        "has_critical": severity_counts["critical"] > 0,
+        "results": classified,
     }
 
 
 def _categorize_permissions(permissions):
     categories = {
-        "network": [], "storage": [], "location": [],
-        "camera_microphone": [], "contacts_phone": [], "system": [], "other": [],
+        "network": [],
+        "storage": [],
+        "location": [],
+        "camera_microphone": [],
+        "contacts_phone": [],
+        "system": [],
+        "other": [],
     }
     for p in permissions:
         pl = p.lower()
@@ -363,70 +418,171 @@ def _resolve_jadx():
 
 # ─── schema ─────────────────────────────────────────────────────
 
+
 def cmd_schema(args):
     schema = {
         "name": "apkleaks-ai-cli",
         "version": VERSION,
         "description": "Android APK security scanner — decompiles APKs and scans for leaked secrets",
         "subcommands": [
-            {"name": "schema", "description": "Output tool schema definition for AI self-discovery",
-             "args": [], "returns": "Tool metadata with all subcommand definitions"},
-            {"name": "version", "description": "Show version information",
-             "args": [], "returns": "Version and Python version"},
-            {"name": "check", "description": "Verify prerequisites and optionally validate an APK",
-             "args": [{"name": "file", "flag": "-f", "type": "string", "required": False}],
-             "returns": "Prerequisite check results"},
-            {"name": "info", "description": "Extract APK metadata without decompiling",
-             "args": [{"name": "file", "flag": "-f", "type": "string", "required": True}],
-             "returns": "Package, permissions, activities, services, SDK version, permission categories"},
-            {"name": "scan", "description": "Full scan: decompile + regex scan with severity classification",
-             "args": [{"name": "file", "flag": "-f", "type": "string", "required": True},
-                      {"name": "pattern", "flag": "-p", "type": "string", "required": False},
-                      {"name": "jadx_args", "flag": "-a", "type": "string", "required": False},
-                      {"name": "severity", "flag": "-s", "type": "string", "required": False,
-                       "description": "Filter: critical/high/medium/low/info"}],
-             "returns": "Classified findings with severity, total counts, has_critical flag",
-             "duration": "30-180 seconds"},
-            {"name": "patterns", "description": "List regex detection pattern categories",
-             "args": [{"name": "verbose", "flag": "-v", "type": "boolean", "required": False}],
-             "returns": "Pattern names, severities, types, counts"},
-            {"name": "decompile", "description": "Decompile APK to Java source using jadx",
-             "args": [{"name": "file", "flag": "-f", "type": "string", "required": True},
-                      {"name": "output_dir", "flag": "-o", "type": "string", "required": False},
-                      {"name": "jadx_args", "flag": "-a", "type": "string", "required": False}],
-             "returns": "Output directory and file count", "duration": "30-120 seconds"},
-            {"name": "search", "description": "Search decompiled source with custom regex",
-             "args": [{"name": "dir", "flag": "-d", "type": "string", "required": True},
-                      {"name": "pattern", "flag": "-p", "type": "string", "required": True},
-                      {"name": "limit", "flag": "-l", "type": "number", "required": False},
-                      {"name": "type", "flag": "-t", "type": "string", "required": False,
-                       "description": "File type: java/xml/json/smali/all"},
-                      {"name": "context", "flag": "-c", "type": "number", "required": False,
-                       "description": "Context lines around match"}],
-             "returns": "Matches with file, line, match text, context lines"},
-            {"name": "explain", "description": "Explain what a finding category means",
-             "args": [{"name": "category", "flag": "-c", "type": "string", "required": True}],
-             "returns": "Category name, severity, description, impact, remediation"},
-            {"name": "mcp", "description": "Run as MCP server over stdio",
-             "args": [], "returns": "MCP protocol messages on stdio"},
-            {"name": "rule-add", "description": "Add a custom detection rule at runtime (in-memory)",
-             "args": [{"name": "name", "flag": "-n", "type": "string", "required": True,
-                        "description": "Rule name (e.g. My_Custom_Key)"},
-                      {"name": "regex", "flag": "-r", "type": "string", "required": True,
-                        "description": "Regex pattern string"},
-                      {"name": "severity", "flag": "-s", "type": "string", "required": False,
-                        "description": "Severity: critical/high/medium/low/info (default: medium)"}],
-             "returns": "Added rule name, severity, regex preview, override warning if applicable"},
-            {"name": "rule-remove", "description": "Remove a custom runtime rule (not built-in)",
-             "args": [{"name": "name", "flag": "-n", "type": "string", "required": True,
-                        "description": "Rule name to remove"}],
-             "returns": "Removed rule name or error if not found / is built-in"},
-            {"name": "rule-test", "description": "Test a regex pattern against sample text",
-             "args": [{"name": "regex", "flag": "-r", "type": "string", "required": True,
-                        "description": "Regex pattern to test"},
-                      {"name": "text", "flag": "-t", "type": "string", "required": True,
-                        "description": "Sample text to test against"}],
-             "returns": "Regex validity, match results with groups, match count"},
+            {
+                "name": "schema",
+                "description": "Output tool schema definition for AI self-discovery",
+                "args": [],
+                "returns": "Tool metadata with all subcommand definitions",
+            },
+            {
+                "name": "version",
+                "description": "Show version information",
+                "args": [],
+                "returns": "Version and Python version",
+            },
+            {
+                "name": "check",
+                "description": "Verify prerequisites and optionally validate an APK",
+                "args": [{"name": "file", "flag": "-f", "type": "string", "required": False}],
+                "returns": "Prerequisite check results",
+            },
+            {
+                "name": "info",
+                "description": "Extract APK metadata without decompiling",
+                "args": [{"name": "file", "flag": "-f", "type": "string", "required": True}],
+                "returns": "Package, permissions, activities, services, SDK version, permission categories",
+            },
+            {
+                "name": "scan",
+                "description": "Full scan: decompile + regex scan with severity classification",
+                "args": [
+                    {"name": "file", "flag": "-f", "type": "string", "required": True},
+                    {"name": "pattern", "flag": "-p", "type": "string", "required": False},
+                    {"name": "jadx_args", "flag": "-a", "type": "string", "required": False},
+                    {
+                        "name": "severity",
+                        "flag": "-s",
+                        "type": "string",
+                        "required": False,
+                        "description": "Filter: critical/high/medium/low/info",
+                    },
+                ],
+                "returns": "Classified findings with severity, total counts, has_critical flag",
+                "duration": "30-180 seconds",
+            },
+            {
+                "name": "patterns",
+                "description": "List regex detection pattern categories",
+                "args": [{"name": "verbose", "flag": "-v", "type": "boolean", "required": False}],
+                "returns": "Pattern names, severities, types, counts",
+            },
+            {
+                "name": "decompile",
+                "description": "Decompile APK to Java source using jadx",
+                "args": [
+                    {"name": "file", "flag": "-f", "type": "string", "required": True},
+                    {"name": "output_dir", "flag": "-o", "type": "string", "required": False},
+                    {"name": "jadx_args", "flag": "-a", "type": "string", "required": False},
+                ],
+                "returns": "Output directory and file count",
+                "duration": "30-120 seconds",
+            },
+            {
+                "name": "search",
+                "description": "Search decompiled source with custom regex",
+                "args": [
+                    {"name": "dir", "flag": "-d", "type": "string", "required": True},
+                    {"name": "pattern", "flag": "-p", "type": "string", "required": True},
+                    {"name": "limit", "flag": "-l", "type": "number", "required": False},
+                    {
+                        "name": "type",
+                        "flag": "-t",
+                        "type": "string",
+                        "required": False,
+                        "description": "File type: java/xml/json/smali/all",
+                    },
+                    {
+                        "name": "context",
+                        "flag": "-c",
+                        "type": "number",
+                        "required": False,
+                        "description": "Context lines around match",
+                    },
+                ],
+                "returns": "Matches with file, line, match text, context lines",
+            },
+            {
+                "name": "explain",
+                "description": "Explain what a finding category means",
+                "args": [{"name": "category", "flag": "-c", "type": "string", "required": True}],
+                "returns": "Category name, severity, description, impact, remediation",
+            },
+            {
+                "name": "mcp",
+                "description": "Run as MCP server over stdio",
+                "args": [],
+                "returns": "MCP protocol messages on stdio",
+            },
+            {
+                "name": "rule-add",
+                "description": "Add a custom detection rule at runtime (in-memory)",
+                "args": [
+                    {
+                        "name": "name",
+                        "flag": "-n",
+                        "type": "string",
+                        "required": True,
+                        "description": "Rule name (e.g. My_Custom_Key)",
+                    },
+                    {
+                        "name": "regex",
+                        "flag": "-r",
+                        "type": "string",
+                        "required": True,
+                        "description": "Regex pattern string",
+                    },
+                    {
+                        "name": "severity",
+                        "flag": "-s",
+                        "type": "string",
+                        "required": False,
+                        "description": "Severity: critical/high/medium/low/info (default: medium)",
+                    },
+                ],
+                "returns": "Added rule name, severity, regex preview, override warning if applicable",
+            },
+            {
+                "name": "rule-remove",
+                "description": "Remove a custom runtime rule (not built-in)",
+                "args": [
+                    {
+                        "name": "name",
+                        "flag": "-n",
+                        "type": "string",
+                        "required": True,
+                        "description": "Rule name to remove",
+                    }
+                ],
+                "returns": "Removed rule name or error if not found / is built-in",
+            },
+            {
+                "name": "rule-test",
+                "description": "Test a regex pattern against sample text",
+                "args": [
+                    {
+                        "name": "regex",
+                        "flag": "-r",
+                        "type": "string",
+                        "required": True,
+                        "description": "Regex pattern to test",
+                    },
+                    {
+                        "name": "text",
+                        "flag": "-t",
+                        "type": "string",
+                        "required": True,
+                        "description": "Sample text to test against",
+                    },
+                ],
+                "returns": "Regex validity, match results with groups, match count",
+            },
         ],
         "severity_levels": {
             "critical": {"order": 0, "description": "Immediate credential compromise — rotate now"},
@@ -440,40 +596,90 @@ def cmd_schema(args):
             "categories_with_explanations": len(EXPLANATIONS),
             "explanation_coverage_pct": round(len(EXPLANATIONS) / len(SEVERITY_MAP) * 100, 1),
             "pattern_categories": {
-                "cloud_providers": ["Amazon_AWS_Access_Key_ID", "Amazon_AWS_S3_Bucket", "AWS_API_Key",
-                    "Microsoft_Azure_Client_Secret", "Microsoft_Azure_Connection_String",
-                    "DigitalOcean_API_Token", "DigitalOcean_OAuth_Token",
-                    "Alibaba_Access_Key_ID", "Alibaba_Access_Key_Secret",
-                    "Tencent_Cloud_Secret_ID", "Tencent_Cloud_Secret_Key",
-                    "Google_Cloud_Platform_OAuth", "Google_Cloud_Platform_Service_Account"],
+                "cloud_providers": [
+                    "Amazon_AWS_Access_Key_ID",
+                    "Amazon_AWS_S3_Bucket",
+                    "AWS_API_Key",
+                    "Microsoft_Azure_Client_Secret",
+                    "Microsoft_Azure_Connection_String",
+                    "DigitalOcean_API_Token",
+                    "DigitalOcean_OAuth_Token",
+                    "Alibaba_Access_Key_ID",
+                    "Alibaba_Access_Key_Secret",
+                    "Tencent_Cloud_Secret_ID",
+                    "Tencent_Cloud_Secret_Key",
+                    "Google_Cloud_Platform_OAuth",
+                    "Google_Cloud_Platform_Service_Account",
+                ],
                 "ai_llm": ["OpenAI_API_Key", "Anthropic_API_Key"],
-                "messaging": ["SendGrid_API_Key", "Telegram_BOT_Token", "Twilio_API_Key",
-                    "Twilio_Account_SID", "MailChimp_API_Key", "Mailgun_API_Key", "Slack_Token",
-                    "Slack_Webhook", "Discord_BOT_Token"],
-                "ecommerce_payment": ["Shopify_Access_Token", "Shopify_Custom_App_Access_Token",
-                    "Stripe_API_Key", "Stripe_Public_Key", "Stripe_Restricted_API_Key",
-                    "Stripe_Test_API_Key", "Square_Access_Token", "Square_OAuth_Secret",
-                    "PayPal_Braintree_Access_Token"],
-                "devops_cicd": ["GitHub_Personal_Access_Token", "GitHub_OAuth_Access_Token",
-                    "GitHub_Fine_Grained_PAT", "GitLab_Personal_Access_Token",
-                    "NuGet_API_Key", "NPM_Access_Token", "Buildkite_API_Token"],
+                "messaging": [
+                    "SendGrid_API_Key",
+                    "Telegram_BOT_Token",
+                    "Twilio_API_Key",
+                    "Twilio_Account_SID",
+                    "MailChimp_API_Key",
+                    "Mailgun_API_Key",
+                    "Slack_Token",
+                    "Slack_Webhook",
+                    "Discord_BOT_Token",
+                ],
+                "ecommerce_payment": [
+                    "Shopify_Access_Token",
+                    "Shopify_Custom_App_Access_Token",
+                    "Stripe_API_Key",
+                    "Stripe_Public_Key",
+                    "Stripe_Restricted_API_Key",
+                    "Stripe_Test_API_Key",
+                    "Square_Access_Token",
+                    "Square_OAuth_Secret",
+                    "PayPal_Braintree_Access_Token",
+                ],
+                "devops_cicd": [
+                    "GitHub_Personal_Access_Token",
+                    "GitHub_OAuth_Access_Token",
+                    "GitHub_Fine_Grained_PAT",
+                    "GitLab_Personal_Access_Token",
+                    "NuGet_API_Key",
+                    "NPM_Access_Token",
+                    "Buildkite_API_Token",
+                ],
                 "monitoring": ["Sentry_DSN", "Datadog_API_Key", "NewRelic_API_Key"],
                 "cdn_edge": ["Cloudflare_API_Key", "Cloudflare_Origin_CA_Key", "Fastly_API_Token"],
-                "hosting": ["Vercel_Access_Token", "Netlify_Access_Token",
-                    "Heroku_API_Key", "Heroku_OAuth_Token"],
-                "private_keys": ["RSA_Private_Key", "PGP_private_key_block",
-                    "SSH_DSA_Private_Key", "SSH_EC_Private_Key", "Private_Key_Generic"],
+                "hosting": ["Vercel_Access_Token", "Netlify_Access_Token", "Heroku_API_Key", "Heroku_OAuth_Token"],
+                "private_keys": [
+                    "RSA_Private_Key",
+                    "PGP_private_key_block",
+                    "SSH_DSA_Private_Key",
+                    "SSH_EC_Private_Key",
+                    "Private_Key_Generic",
+                ],
                 "android_specific": ["Android_Keystore_Password"],
-                "generic": ["Generic_API_Key", "Generic_Secret", "Generic_Token",
-                    "Generic_Password", "LinkFinder", "JSON_Web_Token"],
+                "generic": [
+                    "Generic_API_Key",
+                    "Generic_Secret",
+                    "Generic_Token",
+                    "Generic_Password",
+                    "LinkFinder",
+                    "JSON_Web_Token",
+                ],
             },
         },
         "error_codes": ERROR_CODES,
         "response_format": {
-            "success": {"ok": True, "data": "...", "timestamp": "ISO 8601", "duration_ms": "int (optional)",
-                        "error_code": "string (optional, e.g. NO_FINDINGS)"},
-            "error": {"ok": False, "error": "string", "error_code": "string", "timestamp": "ISO 8601",
-                      "data": "object (optional, partial results)"},
+            "success": {
+                "ok": True,
+                "data": "...",
+                "timestamp": "ISO 8601",
+                "duration_ms": "int (optional)",
+                "error_code": "string (optional, e.g. NO_FINDINGS)",
+            },
+            "error": {
+                "ok": False,
+                "error": "string",
+                "error_code": "string",
+                "timestamp": "ISO 8601",
+                "data": "object (optional, partial results)",
+            },
         },
     }
     return _json_response(ok=True, data=schema)
@@ -481,14 +687,19 @@ def cmd_schema(args):
 
 # ─── version ────────────────────────────────────────────────────
 
+
 def cmd_version(args):
-    return _json_response(ok=True, data={
-        "version": VERSION,
-        "python": f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
-    })
+    return _json_response(
+        ok=True,
+        data={
+            "version": VERSION,
+            "python": f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
+        },
+    )
 
 
 # ─── check ──────────────────────────────────────────────────────
+
 
 def cmd_check(args):
     checks = {}
@@ -500,22 +711,25 @@ def cmd_check(args):
     checks["jadx"] = {"path": jadx_path, "ok": os.path.isfile(jadx_path) if jadx_path else False}
     try:
         import apkleaks
+
         checks["apkleaks"] = {"ok": True, "path": os.path.dirname(apkleaks.__file__)}
     except ImportError:
         checks["apkleaks"] = {"ok": False, "path": None}
     try:
-        import pyaxmlparser
+        importlib.util.find_spec("pyaxmlparser")
         checks["pyaxmlparser"] = {"ok": True}
-    except ImportError:
+    except (ImportError, AttributeError):
         checks["pyaxmlparser"] = {"ok": False}
 
     if args.file:
         if os.path.isfile(args.file):
             try:
                 from pyaxmlparser import APK
+
                 apk = APK(args.file)
                 checks["apk"] = {
-                    "ok": True, "package": apk.get_package(),
+                    "ok": True,
+                    "package": apk.get_package(),
                     "main_activity": apk.get_main_activity(),
                     "permissions": apk.get_permissions(),
                 }
@@ -526,14 +740,12 @@ def cmd_check(args):
     else:
         checks["apk"] = {"ok": None, "note": "No APK file specified"}
 
-    all_ok = all(
-        c.get("ok", False) if c.get("ok") is not None else True
-        for c in checks.values()
-    )
+    all_ok = all(c.get("ok", False) if c.get("ok") is not None else True for c in checks.values())
     return _json_response(ok=all_ok, data=checks)
 
 
 # ─── info ───────────────────────────────────────────────────────
+
 
 def cmd_info(args):
     if not os.path.isfile(args.file):
@@ -541,6 +753,7 @@ def cmd_info(args):
     start = time.time()
     try:
         from pyaxmlparser import APK as APKParser
+
         apk = APKParser(args.file)
         data = {
             "file": os.path.basename(args.file),
@@ -568,6 +781,7 @@ def cmd_info(args):
 
 # ─── scan ───────────────────────────────────────────────────────
 
+
 def cmd_scan(args):
     if not os.path.isfile(args.file):
         return _json_response(ok=False, error=f"APK file not found: {args.file}", error_code="FILE_NOT_FOUND")
@@ -576,6 +790,7 @@ def cmd_scan(args):
 
     class FakeArgs:
         pass
+
     fake = FakeArgs()
     fake.file = args.file
     fake.output = getattr(args, "output", None)
@@ -624,14 +839,14 @@ def cmd_scan(args):
         if args.severity:
             min_sev = SEVERITY_ORDER.get(args.severity, 3)
             classified["results"] = [
-                r for r in classified["results"]
-                if SEVERITY_ORDER.get(r["severity"], 3) <= min_sev
+                r for r in classified["results"] if SEVERITY_ORDER.get(r["severity"], 3) <= min_sev
             ]
             classified["total_findings"] = sum(r["match_count"] for r in classified["results"])
             classified["severity_counts"] = {}
             for r in classified["results"]:
-                classified["severity_counts"][r["severity"]] = \
+                classified["severity_counts"][r["severity"]] = (
                     classified["severity_counts"].get(r["severity"], 0) + r["match_count"]
+                )
             classified["has_critical"] = classified["severity_counts"].get("critical", 0) > 0
 
         classified["package"] = raw_results.get("package", "")
@@ -687,6 +902,7 @@ def cmd_scan(args):
 
 # ─── patterns ───────────────────────────────────────────────────
 
+
 def cmd_patterns(args):
     pattern_file = args.pattern
     tmp_file_to_cleanup = None
@@ -706,8 +922,9 @@ def cmd_patterns(args):
             main_dir = os.path.dirname(os.path.abspath(__file__))
             pattern_file = os.path.join(main_dir, "config", "regexes.json")
     if not os.path.isfile(pattern_file):
-        return _json_response(ok=False, error=f"Pattern file not found: {pattern_file}",
-                              error_code="PATTERN_FILE_NOT_FOUND")
+        return _json_response(
+            ok=False, error=f"Pattern file not found: {pattern_file}", error_code="PATTERN_FILE_NOT_FOUND"
+        )
     try:
         with open(pattern_file, "r") as f:
             patterns = json.load(f)
@@ -715,7 +932,8 @@ def cmd_patterns(args):
         for name, regex in patterns.items():
             is_custom = name in _RUNTIME_RULES
             entry = {
-                "name": name, "severity": _get_severity(name),
+                "name": name,
+                "severity": _get_severity(name),
                 "type": "multi" if isinstance(regex, list) else "single",
                 "pattern_count": len(regex) if isinstance(regex, list) else 1,
                 "is_custom": is_custom,
@@ -725,12 +943,16 @@ def cmd_patterns(args):
             data.append(entry)
         data.sort(key=lambda x: (SEVERITY_ORDER.get(x["severity"], 3), x["name"]))
         custom_count = sum(1 for d in data if d["is_custom"])
-        return _json_response(ok=True, data={
-            "source": pattern_file, "total_categories": len(data),
-            "builtin_categories": len(data) - custom_count,
-            "custom_categories": custom_count,
-            "patterns": data,
-        })
+        return _json_response(
+            ok=True,
+            data={
+                "source": pattern_file,
+                "total_categories": len(data),
+                "builtin_categories": len(data) - custom_count,
+                "custom_categories": custom_count,
+                "patterns": data,
+            },
+        )
     except Exception as e:
         return _json_response(ok=False, error=str(e))
     finally:
@@ -739,6 +961,7 @@ def cmd_patterns(args):
 
 
 # ─── decompile ──────────────────────────────────────────────────
+
 
 def cmd_decompile(args):
     if not os.path.isfile(args.file):
@@ -762,6 +985,7 @@ def cmd_decompile(args):
                 cmd_parts.append(part)
 
     import shlex
+
     cmd_str = " ".join(shlex.quote(p) for p in cmd_parts)
     start = time.time()
 
@@ -800,6 +1024,7 @@ def cmd_decompile(args):
 
 
 # ─── search ─────────────────────────────────────────────────────
+
 
 def cmd_search(args):
     if not os.path.isdir(args.dir):
@@ -842,8 +1067,8 @@ def cmd_search(args):
                     if context_lines > 0:
                         before_start = max(0, i - context_lines)
                         after_end = min(len(lines), i + context_lines + 1)
-                        entry["context_before"] = [l.rstrip("\n\r") for l in lines[before_start:i]]
-                        entry["context_after"] = [l.rstrip("\n\r") for l in lines[i + 1:after_end]]
+                        entry["context_before"] = [ln.rstrip("\n\r") for ln in lines[before_start:i]]
+                        entry["context_after"] = [ln.rstrip("\n\r") for ln in lines[i + 1 : after_end]]
                     matches.append(entry)
                     if len(matches) >= limit:
                         break
@@ -853,18 +1078,23 @@ def cmd_search(args):
             break
 
     elapsed = int((time.time() - start) * 1000)
-    return _json_response(ok=True, data={
-        "pattern": args.pattern,
-        "type": file_type,
-        "dir": args.dir,
-        "total_matches": len(matches),
-        "limit": limit,
-        "context_lines": context_lines,
-        "matches": matches,
-    }, duration_ms=elapsed)
+    return _json_response(
+        ok=True,
+        data={
+            "pattern": args.pattern,
+            "type": file_type,
+            "dir": args.dir,
+            "total_matches": len(matches),
+            "limit": limit,
+            "context_lines": context_lines,
+            "matches": matches,
+        },
+        duration_ms=elapsed,
+    )
 
 
 # ─── explain ────────────────────────────────────────────────────
+
 
 def cmd_explain(args):
     category = args.category
@@ -971,9 +1201,11 @@ def cmd_rule_add(args):
 
     # Validate severity
     if severity not in SEVERITY_ORDER:
-        return _json_response(ok=False,
-                              error=f"Invalid severity: {severity}. Use: {', '.join(SEVERITY_ORDER.keys())}",
-                              error_code="INVALID_REGEX")
+        return _json_response(
+            ok=False,
+            error=f"Invalid severity: {severity}. Use: {', '.join(SEVERITY_ORDER.keys())}",
+            error_code="INVALID_REGEX",
+        )
 
     # Check if overriding a built-in rule
     is_override = name in SEVERITY_MAP
@@ -1065,10 +1297,11 @@ def cmd_rule_test(args):
 
 # ─── rev-dex-dumper ─────────────────────────────────────────────
 
+
 def cmd_rev_dex_check(args):
     """Check DEX analysis tool prerequisites (dexdump, baksmali, apktool)."""
     tools = {
-        "dexdump": "Android SDK build-tools (sdkmanager \'build-tools;34.0.0\')",
+        "dexdump": "Android SDK build-tools (sdkmanager 'build-tools;34.0.0')",
         "baksmali": "https://github.com/JesusFreke/smali/releases",
         "apktool": "https://apktool.org/",
         "dex2jar": "https://github.com/pxb1988/dex2jar",
@@ -1076,13 +1309,16 @@ def cmd_rev_dex_check(args):
     results = {}
     for tool, install in tools.items():
         path = shutil.which(tool)
-        results[tool] = {"available": path is not None, "path": path,
-                         "install": install if not path else None}
+        results[tool] = {"available": path is not None, "path": path, "install": install if not path else None}
     any_ok = any(r["available"] for r in results.values())
-    return _json_response(ok=True, data={
-        "tools": results, "any_available": any_ok,
-        "note": "At least one of dexdump, baksmali, or apktool is required.",
-    })
+    return _json_response(
+        ok=True,
+        data={
+            "tools": results,
+            "any_available": any_ok,
+            "note": "At least one of dexdump, baksmali, or apktool is required.",
+        },
+    )
 
 
 def cmd_rev_dex_list(args):
@@ -1099,34 +1335,49 @@ def cmd_rev_dex_list(args):
             r = subprocess.run(["dexdump", "-f", target], capture_output=True, text=True, timeout=60)
             classes = re.findall(r"Class descriptor\s*:\s*\'(L[^;\']+;)\'", r.stdout)
             methods = re.findall(r"name\s*:\s*\'([^\']+)\'", r.stdout) if mode == "methods" else []
-            return _json_response(ok=True, data={
-                "file": target, "tool": "dexdump",
-                "class_count": len(classes), "classes": classes[:500],
-                "method_count": len(methods), "methods": methods[:200],
-                "truncated": len(classes) > 500,
-            }, duration_ms=int((time.time()-start)*1000))
+            return _json_response(
+                ok=True,
+                data={
+                    "file": target,
+                    "tool": "dexdump",
+                    "class_count": len(classes),
+                    "classes": classes[:500],
+                    "method_count": len(methods),
+                    "methods": methods[:200],
+                    "truncated": len(classes) > 500,
+                },
+                duration_ms=int((time.time() - start) * 1000),
+            )
         except Exception:
             pass
     if shutil.which("apktool"):
         tmp = tempfile.mkdtemp(prefix="rev_dex_")
         try:
-            subprocess.run(["apktool", "d", "-f", "-o", tmp, target],
-                           capture_output=True, text=True, timeout=120)
+            subprocess.run(["apktool", "d", "-f", "-o", tmp, target], capture_output=True, text=True, timeout=120)
             smali_files = [
                 os.path.relpath(os.path.join(r2, f2), tmp)
-                for r2, _, fs in os.walk(tmp) for f2 in fs if f2.endswith(".smali")
+                for r2, _, fs in os.walk(tmp)
+                for f2 in fs
+                if f2.endswith(".smali")
             ]
             classes = [s.replace("/", ".").replace(".smali", "").lstrip(".") for s in smali_files]
-            return _json_response(ok=True, data={
-                "file": target, "tool": "apktool",
-                "class_count": len(classes), "classes": classes[:500],
-                "output_dir": tmp, "truncated": len(classes) > 500,
-            }, duration_ms=int((time.time()-start)*1000))
+            return _json_response(
+                ok=True,
+                data={
+                    "file": target,
+                    "tool": "apktool",
+                    "class_count": len(classes),
+                    "classes": classes[:500],
+                    "output_dir": tmp,
+                    "truncated": len(classes) > 500,
+                },
+                duration_ms=int((time.time() - start) * 1000),
+            )
         except Exception:
             shutil.rmtree(tmp, ignore_errors=True)
-    return _json_response(ok=False,
-        error="No DEX tool available. Install dexdump (Android SDK) or apktool.",
-        error_code="TOOL_NOT_FOUND")
+    return _json_response(
+        ok=False, error="No DEX tool available. Install dexdump (Android SDK) or apktool.", error_code="TOOL_NOT_FOUND"
+    )
 
 
 def cmd_rev_dex_disasm(args):
@@ -1142,39 +1393,57 @@ def cmd_rev_dex_disasm(args):
         output_dir = tempfile.mkdtemp(prefix="rev_disasm_")
     if shutil.which("baksmali"):
         try:
-            r = subprocess.run(["baksmali", "disassemble", "-o", output_dir, target],
-                               capture_output=True, text=True, timeout=120)
+            r = subprocess.run(
+                ["baksmali", "disassemble", "-o", output_dir, target], capture_output=True, text=True, timeout=120
+            )
             if r.returncode == 0:
                 count = sum(1 for r2, _, fs in os.walk(output_dir) for f2 in fs if f2.endswith(".smali"))
-                return _json_response(ok=True, data={
-                    "file": target, "tool": "baksmali",
-                    "output_dir": output_dir, "smali_file_count": count,
-                }, duration_ms=int((time.time()-start)*1000))
+                return _json_response(
+                    ok=True,
+                    data={
+                        "file": target,
+                        "tool": "baksmali",
+                        "output_dir": output_dir,
+                        "smali_file_count": count,
+                    },
+                    duration_ms=int((time.time() - start) * 1000),
+                )
         except Exception:
             pass
     if shutil.which("apktool"):
         try:
             r = subprocess.run(
                 ["apktool", "d", "-f", "--no-res", "-o", output_dir, target],
-                capture_output=True, text=True, timeout=120)
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
             if r.returncode == 0:
                 count = sum(1 for r2, _, fs in os.walk(output_dir) for f2 in fs if f2.endswith(".smali"))
-                return _json_response(ok=True, data={
-                    "file": target, "tool": "apktool",
-                    "output_dir": output_dir, "smali_file_count": count,
-                }, duration_ms=int((time.time()-start)*1000))
+                return _json_response(
+                    ok=True,
+                    data={
+                        "file": target,
+                        "tool": "apktool",
+                        "output_dir": output_dir,
+                        "smali_file_count": count,
+                    },
+                    duration_ms=int((time.time() - start) * 1000),
+                )
         except Exception:
             pass
-    return _json_response(ok=False,
-        error="No disassembler found. Install baksmali or apktool.",
-        error_code="TOOL_NOT_FOUND")
+    return _json_response(
+        ok=False, error="No disassembler found. Install baksmali or apktool.", error_code="TOOL_NOT_FOUND"
+    )
 
 
 # ─── rev-frida ─────────────────────────────────────────────
 
+
 def cmd_rev_frida_check(args):
     """Check Frida prerequisites (frida-tools CLI + Python package)."""
     import importlib.util as _ilu
+
     cli_tools = {
         "frida": "pip install frida-tools",
         "frida-ps": "pip install frida-tools",
@@ -1184,16 +1453,18 @@ def cmd_rev_frida_check(args):
     results = {}
     for tool, install in cli_tools.items():
         path = shutil.which(tool)
-        results[tool] = {"available": path is not None, "path": path,
-                         "install": install if not path else None}
+        results[tool] = {"available": path is not None, "path": path, "install": install if not path else None}
     results["frida_python"] = {
         "available": _ilu.find_spec("frida") is not None,
         "install": "pip install frida",
     }
-    return _json_response(ok=True, data={
-        "tools": results,
-        "frida_available": results.get("frida", {}).get("available", False),
-    })
+    return _json_response(
+        ok=True,
+        data={
+            "tools": results,
+            "frida_available": results.get("frida", {}).get("available", False),
+        },
+    )
 
 
 def cmd_rev_frida_ps(args):
@@ -1201,9 +1472,9 @@ def cmd_rev_frida_ps(args):
     transport = getattr(args, "transport", None) or "usb"
     host = getattr(args, "host", None)
     if not shutil.which("frida-ps"):
-        return _json_response(ok=False,
-            error="frida-ps not found. Install: pip install frida-tools",
-            error_code="TOOL_NOT_FOUND")
+        return _json_response(
+            ok=False, error="frida-ps not found. Install: pip install frida-tools", error_code="TOOL_NOT_FOUND"
+        )
     start = time.time()
     cmd = ["frida-ps"]
     if transport == "remote" and host:
@@ -1213,8 +1484,7 @@ def cmd_rev_frida_ps(args):
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
         if r.returncode != 0:
-            return _json_response(ok=False,
-                error=f"frida-ps failed: {r.stderr.strip()}", error_code="FRIDA_ERROR")
+            return _json_response(ok=False, error=f"frida-ps failed: {r.stderr.strip()}", error_code="FRIDA_ERROR")
         processes = []
         for line in r.stdout.strip().splitlines()[1:]:
             parts = line.split(None, 1)
@@ -1223,12 +1493,17 @@ def cmd_rev_frida_ps(args):
                     processes.append({"pid": int(parts[0]), "name": parts[1].strip()})
                 except ValueError:
                     pass
-        return _json_response(ok=True, data={
-            "transport": transport, "process_count": len(processes), "processes": processes,
-        }, duration_ms=int((time.time()-start)*1000))
+        return _json_response(
+            ok=True,
+            data={
+                "transport": transport,
+                "process_count": len(processes),
+                "processes": processes,
+            },
+            duration_ms=int((time.time() - start) * 1000),
+        )
     except subprocess.TimeoutExpired:
-        return _json_response(ok=False,
-            error="frida-ps timed out — is a device connected?", error_code="TIMEOUT")
+        return _json_response(ok=False, error="frida-ps timed out — is a device connected?", error_code="TIMEOUT")
     except Exception as e:
         return _json_response(ok=False, error=str(e), error_code="FRIDA_ERROR")
 
@@ -1242,22 +1517,22 @@ def cmd_rev_frida_hook(args):
         script = (
             f"// Frida hook: {class_name}.<init>\n"
             f"Java.perform(function() {{\n"
-            f"  var T = Java.use(\'{class_name}\');\n"
+            f"  var T = Java.use('{class_name}');\n"
             f"  T.$init.overload().implementation = function() {{\n"
-            f"    console.log(\'[+] {class_name}.<init>\');\n"
-            f"    var r = this.$init(); console.log(\'[+] instance:\', this); return r;\n"
+            f"    console.log('[+] {class_name}.<init>');\n"
+            f"    var r = this.$init(); console.log('[+] instance:', this); return r;\n"
             f"  }};\n}});"
         )
     elif hook_type == "class":
         script = (
             f"// Frida: hook all methods of {class_name}\n"
             f"Java.perform(function() {{\n"
-            f"  var T = Java.use(\'{class_name}\');\n"
+            f"  var T = Java.use('{class_name}');\n"
             f"  T.class.getDeclaredMethods().forEach(function(m) {{\n"
             f"    var n = m.getName();\n"
             f"    try {{ T[n].overloads.forEach(function(ol) {{\n"
             f"      ol.implementation = function() {{\n"
-            f"        console.log(\'[+] {class_name}.\' + n, Array.from(arguments));\n"
+            f"        console.log('[+] {class_name}.' + n, Array.from(arguments));\n"
             f"        return ol.apply(this, arguments);\n"
             f"      }};\n"
             f"    }}); }} catch(e) {{}}\n"
@@ -1267,22 +1542,28 @@ def cmd_rev_frida_hook(args):
         script = (
             f"// Frida hook: {class_name}.{method_name}\n"
             f"Java.perform(function() {{\n"
-            f"  var T = Java.use(\'{class_name}\');\n"
+            f"  var T = Java.use('{class_name}');\n"
             f"  T.{method_name}.implementation = function() {{\n"
-            f"    console.log(\'[+] {class_name}.{method_name}\', Array.from(arguments));\n"
+            f"    console.log('[+] {class_name}.{method_name}', Array.from(arguments));\n"
             f"    var r = this.{method_name}.apply(this, arguments);\n"
-            f"    console.log(\'    ret:\', r); return r;\n"
+            f"    console.log('    ret:', r); return r;\n"
             f"  }};\n}});\n"
             f"// frida -U -f <package> -l hook.js --no-pause"
         )
-    return _json_response(ok=True, data={
-        "class": class_name, "method": method_name, "hook_type": hook_type,
-        "script": script,
-        "usage": "frida -U -f <package_name> -l hook.js --no-pause",
-    })
+    return _json_response(
+        ok=True,
+        data={
+            "class": class_name,
+            "method": method_name,
+            "hook_type": hook_type,
+            "script": script,
+            "usage": "frida -U -f <package_name> -l hook.js --no-pause",
+        },
+    )
 
 
 # ─── rev-symbol ─────────────────────────────────────────────
+
 
 def cmd_rev_symbol_check(args):
     """Check binary analysis tool availability (readelf, nm, objdump)."""
@@ -1297,8 +1578,7 @@ def cmd_rev_symbol_check(args):
     results = {}
     for tool, install in tools.items():
         path = shutil.which(tool)
-        results[tool] = {"available": path is not None, "path": path,
-                         "install": install if not path else None}
+        results[tool] = {"available": path is not None, "path": path, "install": install if not path else None}
     core_ok = results.get("readelf", {}).get("available") or results.get("nm", {}).get("available")
     return _json_response(ok=True, data={"tools": results, "core_tools_available": bool(core_ok)})
 
@@ -1316,24 +1596,28 @@ def cmd_rev_symbol_extract(args):
     arch = "unknown"
     if shutil.which("file"):
         try:
-            arch = subprocess.run(["file", target], capture_output=True, text=True,
-                                   timeout=5).stdout.strip()
+            arch = subprocess.run(["file", target], capture_output=True, text=True, timeout=5).stdout.strip()
         except Exception:
             pass
     readelf = shutil.which("readelf") or shutil.which("aarch64-linux-gnu-readelf")
     if readelf and tool_pref in ("auto", "readelf"):
         try:
-            r = subprocess.run([readelf, "-W", "--syms", target],
-                               capture_output=True, text=True, timeout=30)
+            r = subprocess.run([readelf, "-W", "--syms", target], capture_output=True, text=True, timeout=30)
             symbols = []
             for line in r.stdout.splitlines():
                 parts = line.split()
                 if len(parts) >= 8 and parts[0].endswith(":"):
                     try:
                         int(parts[0][:-1])
-                        sym = {"index": parts[0][:-1], "value": parts[1], "size": parts[2],
-                               "type": parts[3], "bind": parts[4], "ndx": parts[6],
-                               "name": " ".join(parts[7:])}
+                        sym = {
+                            "index": parts[0][:-1],
+                            "value": parts[1],
+                            "size": parts[2],
+                            "type": parts[3],
+                            "bind": parts[4],
+                            "ndx": parts[6],
+                            "name": " ".join(parts[7:]),
+                        }
                         if sym_filter == "exported" and sym["ndx"] == "UND":
                             continue
                         if sym_filter in ("imported", "undefined") and sym["ndx"] != "UND":
@@ -1341,21 +1625,31 @@ def cmd_rev_symbol_extract(args):
                         symbols.append(sym)
                     except (ValueError, IndexError):
                         pass
-            return _json_response(ok=True, data={
-                "file": target, "arch": arch, "tool": "readelf",
-                "filter": sym_filter, "symbol_count": len(symbols),
-                "symbols": symbols[:1000], "truncated": len(symbols) > 1000,
-            }, duration_ms=int((time.time()-start)*1000))
+            return _json_response(
+                ok=True,
+                data={
+                    "file": target,
+                    "arch": arch,
+                    "tool": "readelf",
+                    "filter": sym_filter,
+                    "symbol_count": len(symbols),
+                    "symbols": symbols[:1000],
+                    "truncated": len(symbols) > 1000,
+                },
+                duration_ms=int((time.time() - start) * 1000),
+            )
         except Exception:
             pass
     nm = shutil.which("nm") or shutil.which("aarch64-linux-gnu-nm")
     if nm and tool_pref in ("auto", "nm"):
-        nm_flags = {"all": [], "exported": ["-g", "--defined-only"],
-                    "imported": ["-u"], "undefined": ["-u"]}
+        nm_flags = {"all": [], "exported": ["-g", "--defined-only"], "imported": ["-u"], "undefined": ["-u"]}
         try:
             r = subprocess.run(
                 [nm, "-D", "--demangle"] + nm_flags.get(sym_filter, []) + [target],
-                capture_output=True, text=True, timeout=30)
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
             symbols = []
             for line in r.stdout.splitlines():
                 parts = line.strip().split(None, 2)
@@ -1363,23 +1657,33 @@ def cmd_rev_symbol_extract(args):
                     symbols.append({"address": parts[0], "type": parts[1], "name": parts[2]})
                 elif len(parts) == 2:
                     symbols.append({"address": "", "type": parts[0], "name": parts[1]})
-            return _json_response(ok=True, data={
-                "file": target, "arch": arch, "tool": "nm",
-                "filter": sym_filter, "symbol_count": len(symbols),
-                "symbols": symbols[:1000], "truncated": len(symbols) > 1000,
-            }, duration_ms=int((time.time()-start)*1000))
+            return _json_response(
+                ok=True,
+                data={
+                    "file": target,
+                    "arch": arch,
+                    "tool": "nm",
+                    "filter": sym_filter,
+                    "symbol_count": len(symbols),
+                    "symbols": symbols[:1000],
+                    "truncated": len(symbols) > 1000,
+                },
+                duration_ms=int((time.time() - start) * 1000),
+            )
         except Exception:
             pass
-    return _json_response(ok=False,
+    return _json_response(
+        ok=False,
         error="No binary analysis tool found. Install binutils: apt install binutils",
-        error_code="TOOL_NOT_FOUND")
+        error_code="TOOL_NOT_FOUND",
+    )
 
 
 # ─── rev-ios-dump ─────────────────────────────────────────────
 
+
 def cmd_rev_ios_check(args):
     """Check iOS dump prerequisites (frida-ios-dump, class-dump, libimobiledevice)."""
-    import importlib.util as _ilu
     tools = {
         "frida-ios-dump": "pip install frida-ios-dump",
         "class-dump": "brew install class-dump",
@@ -1389,13 +1693,15 @@ def cmd_rev_ios_check(args):
     results = {}
     for tool, install in tools.items():
         path = shutil.which(tool)
-        results[tool] = {"available": path is not None, "path": path,
-                         "install": install if not path else None}
-    return _json_response(ok=True, data={
-        "tools": results,
-        "frida_available": results.get("frida", {}).get("available", False),
-        "note": "frida + frida-ios-dump required for decrypted IPA from jailbroken device.",
-    })
+        results[tool] = {"available": path is not None, "path": path, "install": install if not path else None}
+    return _json_response(
+        ok=True,
+        data={
+            "tools": results,
+            "frida_available": results.get("frida", {}).get("available", False),
+            "note": "frida + frida-ios-dump required for decrypted IPA from jailbroken device.",
+        },
+    )
 
 
 def cmd_rev_ios_dump_cmd(args):
@@ -1404,34 +1710,41 @@ def cmd_rev_ios_dump_cmd(args):
     output_dir = getattr(args, "output_dir", None) or "/tmp/ios_dump"
     host = getattr(args, "host", None) or "127.0.0.1"
     port = getattr(args, "port", None) or 2222
-    return _json_response(ok=True, data={
-        "bundle_id": bundle_id, "output_dir": output_dir, "host": host, "port": port,
-        "setup_cmd": f"iproxy {port} 22 &",
-        "dump_cmd": f"python3 dump.py -H {host} -p {port} -o {output_dir} {bundle_id}",
-        "classdump_cmd": f"class-dump -H -o {output_dir}/headers <decrypted_binary>",
-        "workflow": [
-            "1. Jailbreak device (Dopamine / palera1n / unc0ver)",
-            "2. Install Frida Server on device via Cydia/Sileo (Frida package)",
-            f"3. iproxy {port} 22 &   # forward SSH",
-            f"4. python3 dump.py -H {host} -p {port} -o {output_dir} {bundle_id}",
-            "5. class-dump the decrypted binary for Objective-C headers",
-        ],
-    })
+    return _json_response(
+        ok=True,
+        data={
+            "bundle_id": bundle_id,
+            "output_dir": output_dir,
+            "host": host,
+            "port": port,
+            "setup_cmd": f"iproxy {port} 22 &",
+            "dump_cmd": f"python3 dump.py -H {host} -p {port} -o {output_dir} {bundle_id}",
+            "classdump_cmd": f"class-dump -H -o {output_dir}/headers <decrypted_binary>",
+            "workflow": [
+                "1. Jailbreak device (Dopamine / palera1n / unc0ver)",
+                "2. Install Frida Server on device via Cydia/Sileo (Frida package)",
+                f"3. iproxy {port} 22 &   # forward SSH",
+                f"4. python3 dump.py -H {host} -p {port} -o {output_dir} {bundle_id}",
+                "5. class-dump the decrypted binary for Objective-C headers",
+            ],
+        },
+    )
 
 
 # ─── rev-u3d-dump ─────────────────────────────────────────────
 
+
 def cmd_rev_u3d_identify(args):
     """Detect Unity version and scripting backend (IL2CPP/Mono) from an APK."""
     import zipfile
+
     target = getattr(args, "file", None) or getattr(args, "target", None) or getattr(args, "apk", None)
     if not target:
         return _json_response(ok=False, error="No APK file specified", error_code="MISSING_ARG")
     if not os.path.isfile(target):
         return _json_response(ok=False, error=f"File not found: {target}", error_code="FILE_NOT_FOUND")
     start = time.time()
-    result = {"file": target, "is_unity": False, "scripting_backend": None,
-               "unity_version": None, "evidence": []}
+    result = {"file": target, "is_unity": False, "scripting_backend": None, "unity_version": None, "evidence": []}
     try:
         with zipfile.ZipFile(target, "r") as zf:
             names = zf.namelist()
@@ -1472,12 +1785,13 @@ def cmd_rev_u3d_identify(args):
             "Extract Assembly-CSharp.dll from assets/bin/Data/Managed/",
             "Decompile with dnSpy or ILSpy",
         ]
-    return _json_response(ok=True, data=result, duration_ms=int((time.time()-start)*1000))
+    return _json_response(ok=True, data=result, duration_ms=int((time.time() - start) * 1000))
 
 
 def cmd_rev_u3d_check(args):
     """Check Unity3D reverse engineering tool availability (il2cppdumper, UnityPy)."""
     import importlib.util as _ilu
+
     tools = {
         "il2cppdumper": "https://github.com/Perfare/Il2CppDumper",
         "dnspy": "https://github.com/dnSpy/dnSpy",
@@ -1486,8 +1800,7 @@ def cmd_rev_u3d_check(args):
     results = {}
     for tool, install in tools.items():
         path = shutil.which(tool)
-        results[tool] = {"available": path is not None, "path": path,
-                         "install": install if not path else None}
+        results[tool] = {"available": path is not None, "path": path, "install": install if not path else None}
     results["UnityPy (python)"] = {
         "available": _ilu.find_spec("UnityPy") is not None,
         "install": "pip install UnityPy",
@@ -1497,19 +1810,25 @@ def cmd_rev_u3d_check(args):
 
 # ─── rev-unicorn-debug ─────────────────────────────────────────────
 
+
 def cmd_rev_unicorn_check(args):
     """Check Unicorn Engine Python package availability."""
     import importlib.util as _ilu
-    return _json_response(ok=True, data={
-        "tools": {
-            "unicorn": {"available": _ilu.find_spec("unicorn") is not None,
-                        "install": "pip install unicorn"},
-            "capstone": {"available": _ilu.find_spec("capstone") is not None,
-                         "install": "pip install capstone",
-                         "note": "Optional — used for disassembly display"},
+
+    return _json_response(
+        ok=True,
+        data={
+            "tools": {
+                "unicorn": {"available": _ilu.find_spec("unicorn") is not None, "install": "pip install unicorn"},
+                "capstone": {
+                    "available": _ilu.find_spec("capstone") is not None,
+                    "install": "pip install capstone",
+                    "note": "Optional — used for disassembly display",
+                },
+            },
+            "ready": _ilu.find_spec("unicorn") is not None,
         },
-        "ready": _ilu.find_spec("unicorn") is not None,
-    })
+    )
 
 
 def cmd_rev_unicorn_template(args):
@@ -1517,14 +1836,15 @@ def cmd_rev_unicorn_template(args):
     arch = (getattr(args, "arch", None) or "arm64").lower()
     purpose = getattr(args, "purpose", None) or "emulate a target function"
     _arch_cfg = {
-        "arm64":  ("UC_ARCH_ARM64", "UC_MODE_ARM",  "unicorn.arm64_const", "UC_ARM64_REG_SP", "UC_ARM64_REG_X0"),
-        "arm":    ("UC_ARCH_ARM",   "UC_MODE_THUMB", "unicorn.arm_const",   "UC_ARM_REG_SP",   "UC_ARM_REG_R0"),
-        "x86":    ("UC_ARCH_X86",   "UC_MODE_32",    "unicorn.x86_const",   "UC_X86_REG_ESP",  "UC_X86_REG_EAX"),
-        "x86_64": ("UC_ARCH_X86",   "UC_MODE_64",    "unicorn.x86_const",   "UC_X86_REG_RSP",  "UC_X86_REG_RAX"),
+        "arm64": ("UC_ARCH_ARM64", "UC_MODE_ARM", "unicorn.arm64_const", "UC_ARM64_REG_SP", "UC_ARM64_REG_X0"),
+        "arm": ("UC_ARCH_ARM", "UC_MODE_THUMB", "unicorn.arm_const", "UC_ARM_REG_SP", "UC_ARM_REG_R0"),
+        "x86": ("UC_ARCH_X86", "UC_MODE_32", "unicorn.x86_const", "UC_X86_REG_ESP", "UC_X86_REG_EAX"),
+        "x86_64": ("UC_ARCH_X86", "UC_MODE_64", "unicorn.x86_const", "UC_X86_REG_RSP", "UC_X86_REG_RAX"),
     }
     if arch not in _arch_cfg:
-        return _json_response(ok=False,
-            error="Unknown arch. Choose: " + ", ".join(_arch_cfg), error_code="UNKNOWN_ARCH")
+        return _json_response(
+            ok=False, error="Unknown arch. Choose: " + ", ".join(_arch_cfg), error_code="UNKNOWN_ARCH"
+        )
     uc_arch, uc_mode, const_mod, sp_reg, ret_reg = _arch_cfg[arch]
     script_lines = [
         "#!/usr/bin/env python3",
@@ -1551,18 +1871,24 @@ def cmd_rev_unicorn_template(args):
         "    print(f'[!] {e}')",
     ]
     script = "\n".join(script_lines)
-    return _json_response(ok=True, data={
-        "arch": arch, "purpose": purpose, "script": script,
-        "install": "pip install unicorn capstone",
-        "tips": [
-            "Replace CODE with raw function bytes from your disassembler",
-            "Map all memory regions the function touches",
-            "Hook UC_HOOK_CODE for per-instruction tracing (slow)",
-        ],
-    })
+    return _json_response(
+        ok=True,
+        data={
+            "arch": arch,
+            "purpose": purpose,
+            "script": script,
+            "install": "pip install unicorn capstone",
+            "tips": [
+                "Replace CODE with raw function bytes from your disassembler",
+                "Map all memory regions the function touches",
+                "Hook UC_HOOK_CODE for per-instruction tracing (slow)",
+            ],
+        },
+    )
 
 
 # ─── rev-idapython ─────────────────────────────────────────────
+
 
 def cmd_rev_ida_template(args):
     """Generate an IDAPython script template for common reverse engineering tasks."""
@@ -1570,64 +1896,69 @@ def cmd_rev_ida_template(args):
     TEMPLATES = {
         "rename": (
             "import idc, idautils\n"
-            "PREFIX, NEW_BASE = \'sub_\', \'fn_\'\n"
+            "PREFIX, NEW_BASE = 'sub_', 'fn_'\n"
             "renamed = 0\n"
             "for ea in idautils.Functions():\n"
             "    name = idc.get_func_name(ea)\n"
             "    if name.startswith(PREFIX):\n"
-            "        idc.set_name(ea, f\'{NEW_BASE}{ea:x}\', idc.SN_FORCE)\n"
+            "        idc.set_name(ea, f'{NEW_BASE}{ea:x}', idc.SN_FORCE)\n"
             "        renamed += 1\n"
-            "print(f\'[+] Renamed {renamed} functions\')"
+            "print(f'[+] Renamed {renamed} functions')"
         ),
         "xrefs": (
             "import idaapi, idc, idautils\n"
-            "TARGET = idc.ask_addr(idc.here(), \'Target address:\')\n"
-            "print(f\'[*] XRefs to 0x{TARGET:x} ({idc.get_func_name(TARGET)}):\')\n"
+            "TARGET = idc.ask_addr(idc.here(), 'Target address:')\n"
+            "print(f'[*] XRefs to 0x{TARGET:x} ({idc.get_func_name(TARGET)}):')\n"
             "for xref in idautils.XrefsTo(TARGET, idaapi.XREF_ALL):\n"
             "    fn = idaapi.get_func(xref.frm)\n"
-            "    fname = idc.get_func_name(fn.start_ea) if fn else \'??\' \n"
-            "    print(f\'  0x{xref.frm:x}  in  {fname}\')"
+            "    fname = idc.get_func_name(fn.start_ea) if fn else '??' \n"
+            "    print(f'  0x{xref.frm:x}  in  {fname}')"
         ),
         "strings": (
             "import idautils, idc\n"
             "for s in idautils.Strings():\n"
             "    refs = list(idautils.XrefsTo(s.ea))\n"
             "    if refs:\n"
-            "        print(f\'  0x{s.ea:x}: {repr(str(s)[:80])}\')\n"
-            "        for r in refs[:3]: print(f\'    <- 0x{r.frm:x} ({idc.get_func_name(r.frm)})\')"
+            "        print(f'  0x{s.ea:x}: {repr(str(s)[:80])}')\n"
+            "        for r in refs[:3]: print(f'    <- 0x{r.frm:x} ({idc.get_func_name(r.frm)})')"
         ),
         "struct": (
             "import idc\n"
-            "sname = \'MyStruct\'\n"
+            "sname = 'MyStruct'\n"
             "sid = idc.add_struc(0, sname, 0)\n"
-            "idc.add_struc_member(sid, \'field_0\', 0,  idc.FF_DWORD|idc.FF_DATA, -1, 4)\n"
-            "idc.add_struc_member(sid, \'field_4\', 4,  idc.FF_QWORD|idc.FF_DATA, -1, 8)\n"
-            "idc.add_struc_member(sid, \'field_c\', 12, idc.FF_BYTE |idc.FF_DATA, -1, 1)\n"
-            "print(f\'[+] {sname} created, size={idc.get_struc_size(sid)} bytes\')"
+            "idc.add_struc_member(sid, 'field_0', 0,  idc.FF_DWORD|idc.FF_DATA, -1, 4)\n"
+            "idc.add_struc_member(sid, 'field_4', 4,  idc.FF_QWORD|idc.FF_DATA, -1, 8)\n"
+            "idc.add_struc_member(sid, 'field_c', 12, idc.FF_BYTE |idc.FF_DATA, -1, 1)\n"
+            "print(f'[+] {sname} created, size={idc.get_struc_size(sid)} bytes')"
         ),
         "api_log": (
             "import idaapi, idc, idautils\n"
-            "for name in [\'recv\',\'send\',\'SSL_read\',\'SSL_write\',\'connect\']:\n"
+            "for name in ['recv','send','SSL_read','SSL_write','connect']:\n"
             "    ea = idc.get_name_ea_simple(name)\n"
             "    if ea == idaapi.BADADDR: continue\n"
-            "    print(f\'\\n  {name} @ 0x{ea:x}\')\n"
+            "    print(f'\\n  {name} @ 0x{ea:x}')\n"
             "    for xref in idautils.XrefsTo(ea):\n"
             "        fn = idaapi.get_func(xref.frm)\n"
-            "        print(f\'    <- 0x{xref.frm:x}  {idc.get_func_name(fn.start_ea) if fn else \'??\'}\')"
+            "        print(f'    <- 0x{xref.frm:x}  {idc.get_func_name(fn.start_ea) if fn else '??'}')"
         ),
     }
     if task not in TEMPLATES:
-        return _json_response(ok=False,
-            error="Unknown task. Available: " + ", ".join(TEMPLATES),
-            error_code="UNKNOWN_TASK")
-    return _json_response(ok=True, data={
-        "task": task, "script": TEMPLATES[task],
-        "available_tasks": list(TEMPLATES.keys()),
-        "usage": "IDA Pro: File > Script file (Alt+F7), or paste in IDA Python console",
-    })
+        return _json_response(
+            ok=False, error="Unknown task. Available: " + ", ".join(TEMPLATES), error_code="UNKNOWN_TASK"
+        )
+    return _json_response(
+        ok=True,
+        data={
+            "task": task,
+            "script": TEMPLATES[task],
+            "available_tasks": list(TEMPLATES.keys()),
+            "usage": "IDA Pro: File > Script file (Alt+F7), or paste in IDA Python console",
+        },
+    )
 
 
 # ─── rev-struct ─────────────────────────────────────────────
+
 
 def cmd_rev_struct_template(args):
     """Generate a struct recovery script for gdb, Python, or Frida."""
@@ -1635,37 +1966,236 @@ def cmd_rev_struct_template(args):
     TEMPLATES = {
         "python": (
             "import struct, json\n"
-            "FIELDS = [(\'magic\',\'I\',0),(\'version\',\'H\',4),(\'flags\',\'H\',6),(\'size\',\'Q\',8)]\n"
+            "FIELDS = [('magic','I',0),('version','H',4),('flags','H',6),('size','Q',8)]\n"
             "def parse(data, base=0):\n"
-            "    return {n: {\'offset\':o,\'value\':(v:=struct.unpack_from(f\'<{f}\',data,o)[0]),\'hex\':hex(v)}\n"
+            "    return {n: {'offset':o,'value':(v:=struct.unpack_from(f'<{f}',data,o)[0]),'hex':hex(v)}\n"
             "            for n,f,o in FIELDS}\n"
-            "# with open(\'memdump.bin\',\'rb\') as fh: print(json.dumps(parse(fh.read()),indent=2))"
+            "# with open('memdump.bin','rb') as fh: print(json.dumps(parse(fh.read()),indent=2))"
         ),
         "gdb": (
             "#!/bin/bash\n"
             "gdb --batch -pid $1 \\\n"
-            "  -ex \'x/64xb $2\' -ex \'info symbol $2\' -ex \'ptype \'ClassName\'\' \\\n"
-            "  -ex \'detach\' -ex \'quit\'"
+            "  -ex 'x/64xb $2' -ex 'info symbol $2' -ex 'ptype 'ClassName'' \\\n"
+            "  -ex 'detach' -ex 'quit'"
         ),
         "frida": (
             "Java.perform(function() {\n"
-            "  var BASE = ptr(\'0x12345678\');\n"
-            "  [{name:\'magic\',off:0,read:Memory.readU32},{name:\'version\',off:4,read:Memory.readU16}]\n"
-            "  .forEach(function(f){console.log(\'  +\'+f.off+\' \'+f.name+\' = \'+f.read(BASE.add(f.off)));});\n"
+            "  var BASE = ptr('0x12345678');\n"
+            "  [{name:'magic',off:0,read:Memory.readU32},{name:'version',off:4,read:Memory.readU16}]\n"
+            "  .forEach(function(f){console.log('  +'+f.off+' '+f.name+' = '+f.read(BASE.add(f.off)));});\n"
             "});"
         ),
     }
     if backend not in TEMPLATES:
-        return _json_response(ok=False,
-            error="Unknown backend. Choose: " + ", ".join(TEMPLATES),
-            error_code="UNKNOWN_BACKEND")
-    return _json_response(ok=True, data={
-        "backend": backend, "script": TEMPLATES[backend],
-        "available_backends": list(TEMPLATES.keys()),
-    })
+        return _json_response(
+            ok=False, error="Unknown backend. Choose: " + ", ".join(TEMPLATES), error_code="UNKNOWN_BACKEND"
+        )
+    return _json_response(
+        ok=True,
+        data={
+            "backend": backend,
+            "script": TEMPLATES[backend],
+            "available_backends": list(TEMPLATES.keys()),
+        },
+    )
+
+
+# ─── webapp ──────────────────────────────────────────────────────
+
+_WEBAPP_PROC = None  # subprocess handle for the running webapp server
+
+
+def cmd_webapp_start(args):
+    """Start the APKLeaks webapp server (headless API + GUI-control API)."""
+    global _WEBAPP_PROC
+    main_dir = os.path.dirname(os.path.abspath(__file__))
+    server_path = os.path.join(main_dir, "webapp", "server.py")
+    if not os.path.isfile(server_path):
+        return _json_response(ok=False, error="webapp/server.py not found", error_code="WEBAPP_NOT_FOUND")
+    port = int(getattr(args, "port", None) or 7788)
+    host = getattr(args, "host", None) or "0.0.0.0"
+    if _WEBAPP_PROC is not None and _WEBAPP_PROC.poll() is None:
+        return _json_response(
+            ok=True,
+            data={
+                "status": "already_running",
+                "pid": _WEBAPP_PROC.pid,
+                "port": port,
+                "url": f"http://localhost:{port}",
+                "headless_api": f"http://localhost:{port}/api",
+                "gui_control_api": f"http://localhost:{port}/api/ui",
+                "websocket": f"ws://localhost:{port}/ws",
+                "docs": f"http://localhost:{port}/docs",
+            },
+        )
+    cmd = [sys.executable, server_path, "--host", host, "--port", str(port)]
+    try:
+        _WEBAPP_PROC = subprocess.Popen(
+            cmd, cwd=main_dir, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True
+        )
+        time.sleep(1.5)
+        if _WEBAPP_PROC.poll() is not None:
+            return _json_response(ok=False, error="Server process exited immediately", error_code="WEBAPP_CRASH")
+        return _json_response(
+            ok=True,
+            data={
+                "status": "started",
+                "pid": _WEBAPP_PROC.pid,
+                "port": port,
+                "url": f"http://localhost:{port}",
+                "headless_api": f"http://localhost:{port}/api",
+                "gui_control_api": f"http://localhost:{port}/api/ui",
+                "websocket": f"ws://localhost:{port}/ws",
+                "docs": f"http://localhost:{port}/docs",
+            },
+        )
+    except Exception as e:
+        return _json_response(ok=False, error=str(e), error_code="WEBAPP_START_ERROR")
+
+
+def cmd_webapp_status(args):
+    """Return the current webapp server status and UI state.
+
+    ``running`` is determined by probing the server port rather than the
+    in-process ``_WEBAPP_PROC`` handle -- the server is detached and may have
+    been started from a different CLI/MCP invocation, so the handle is not
+    reliable across subprocess boundaries.
+    """
+    global _WEBAPP_PROC
+    import urllib.request as _ur
+
+    port = int(getattr(args, "port", None) or 7788)
+    pid = _WEBAPP_PROC.pid if (_WEBAPP_PROC is not None and _WEBAPP_PROC.poll() is None) else None
+    running = False
+    ui_state = None
+    try:
+        with _ur.urlopen(f"http://localhost:{port}/api/ui/state", timeout=3) as r:
+            resp = json.loads(r.read())
+            running = True
+            ui_state = resp.get("data") if isinstance(resp, dict) else resp
+    except Exception:
+        running = False
+    return _json_response(
+        ok=True,
+        data={
+            "running": running,
+            "pid": pid,
+            "port": port,
+            "url": f"http://localhost:{port}" if running else None,
+            "ui_state": ui_state,
+        },
+    )
+
+
+def cmd_webapp_control(args):
+    """Send a GUI-control command to the running webapp frontend."""
+    import urllib.request as _ur
+
+    port = int(getattr(args, "port", None) or 7788)
+    action = getattr(args, "action", None) or "state"
+    raw = getattr(args, "params", None) or "{}"
+    if isinstance(raw, str):
+        try:
+            params = json.loads(raw)
+        except Exception:
+            params = {}
+    else:
+        params = raw or {}
+
+    def _get(path):
+        with _ur.urlopen(f"http://localhost:{port}{path}", timeout=10) as r:
+            return json.loads(r.read())
+
+    def _post(path, body=None):
+        data = json.dumps(body or {}).encode()
+        req = _ur.Request(
+            f"http://localhost:{port}{path}", data=data, headers={"Content-Type": "application/json"}, method="POST"
+        )
+        with _ur.urlopen(req, timeout=10) as r:
+            return json.loads(r.read())
+
+    def _server(resp):
+        """Unwrap a webapp server response {'ok':..,'data':..} into the CLI
+        envelope, so tools don't double-wrap the payload."""
+        if isinstance(resp, dict) and "data" in resp:
+            return _json_response(ok=resp.get("ok", True), data=resp["data"])
+        return _json_response(ok=True, data=resp)
+
+    try:
+        if action == "state":
+            return _server(_get("/api/ui/state"))
+        elif action == "navigate":
+            page = params.get("page", "home")
+            return _server(_post("/api/ui/navigate", {"page": page}))
+        elif action == "upload":
+            file_path = params.get("file_path") or params.get("file")
+            if not file_path:
+                return _json_response(ok=False, error="params.file_path required", error_code="MISSING_ARG")
+            if not os.path.isfile(file_path):
+                return _json_response(ok=False, error=f"File not found: {file_path}", error_code="FILE_NOT_FOUND")
+            with open(file_path, "rb") as fh:
+                file_data = fh.read()
+            filename = os.path.basename(file_path)
+            boundary = "----WebKitFormBoundary" + str(int(time.time()))
+            body_parts = [
+                ("--" + boundary + "\r\n").encode(),
+                ('Content-Disposition: form-data; name="file"; filename="' + filename + '"\r\n').encode(),
+                ("Content-Type: application/octet-stream\r\n\r\n").encode(),
+                file_data,
+                ("\r\n--" + boundary + "--\r\n").encode(),
+            ]
+            body = b"".join(body_parts)
+            req = _ur.Request(
+                f"http://localhost:{port}/api/upload",
+                data=body,
+                headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+                method="POST",
+            )
+            with _ur.urlopen(req, timeout=30) as r:
+                upload_resp = json.loads(r.read())
+            if not upload_resp.get("ok"):
+                return _json_response(ok=False, error="Upload failed", error_code="UPLOAD_ERROR")
+            file_id = upload_resp["data"]["file_id"]
+            ui_resp = _post("/api/ui/upload", {"file_id": file_id, "navigate_to_scan": True})
+            return _json_response(
+                ok=True,
+                data={
+                    "upload": upload_resp["data"],
+                    "ui": ui_resp.get("data") if isinstance(ui_resp, dict) else ui_resp,
+                },
+            )
+        elif action == "scan":
+            trig_resp = _post("/api/ui/trigger", {"action": "scan", "params": params})
+            return _server(trig_resp)
+        elif action == "export":
+            fmt = params.get("format", "json")
+            trig_resp = _post("/api/ui/trigger", {"action": "export_" + fmt, "params": {}})
+            return _server(trig_resp)
+        elif action == "clear":
+            return _server(_post("/api/ui/trigger", {"action": "clear"}))
+        elif action == "toast":
+            return _server(
+                _post(
+                    "/api/ui/toast",
+                    {
+                        "message": params.get("message", ""),
+                        "type": params.get("type", "info"),
+                        "duration": params.get("duration", 4000),
+                    },
+                )
+            )
+        else:
+            return _json_response(
+                ok=False,
+                error="Unknown action. Choose: navigate, upload, scan, export, clear, toast, state",
+                error_code="UNKNOWN_ACTION",
+            )
+    except Exception as e:
+        return _json_response(ok=False, error=str(e), error_code="WEBAPP_CONTROL_ERROR")
 
 
 # ─── mcp ────────────────────────────────────────────────────────
+
 
 def cmd_mcp(args):
     """Run as MCP server over stdio (JSON-RPC style).
@@ -1687,6 +2217,7 @@ def cmd_mcp(args):
         where limit=0, context=0, or empty string "" would be ignored.
         """
         params = params or {}
+
         def _first(*keys):
             """Return the first non-None value from params by key names."""
             for k in keys:
@@ -1697,6 +2228,7 @@ def cmd_mcp(args):
 
         class _Args:
             pass
+
         a = _Args()
         if method == "schema":
             pass  # no args
@@ -1810,6 +2342,10 @@ def cmd_mcp(args):
         "rev_ida_template": cmd_rev_ida_template,
         # ── rev-struct ──
         "rev_struct_template": cmd_rev_struct_template,
+        # ── webapp ──
+        "webapp_start": cmd_webapp_start,
+        "webapp_status": cmd_webapp_status,
+        "webapp_control": cmd_webapp_control,
     }
 
     def handle_request(request):
@@ -1889,11 +2425,28 @@ def cmd_mcp(args):
                         "type": "object",
                         "properties": {
                             "file": {"type": "string", "description": "Path to APK file"},
-                            "severity": {"type": "string", "description": "Filter findings by minimum severity", "enum": ["critical", "high", "medium", "low", "info"]},
-                            "pattern": {"type": "string", "description": "Path to custom patterns JSON file (uses default 95+ patterns if not set)"},
-                            "jadx_args": {"type": "string", "description": "Extra jadx disassembler arguments (e.g. '--threads-count 5 --deobf')"},
-                            "output": {"type": "string", "description": "Path to save results file (auto-generated if not set)"},
-                            "json_output": {"type": "boolean", "description": "Save results in JSON format instead of text", "default": False},
+                            "severity": {
+                                "type": "string",
+                                "description": "Filter findings by minimum severity",
+                                "enum": ["critical", "high", "medium", "low", "info"],
+                            },
+                            "pattern": {
+                                "type": "string",
+                                "description": "Path to custom patterns JSON file (uses default 95+ patterns if not set)",
+                            },
+                            "jadx_args": {
+                                "type": "string",
+                                "description": "Extra jadx disassembler arguments (e.g. '--threads-count 5 --deobf')",
+                            },
+                            "output": {
+                                "type": "string",
+                                "description": "Path to save results file (auto-generated if not set)",
+                            },
+                            "json_output": {
+                                "type": "boolean",
+                                "description": "Save results in JSON format instead of text",
+                                "default": False,
+                            },
                         },
                         "required": ["file"],
                     },
@@ -1904,7 +2457,11 @@ def cmd_mcp(args):
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "verbose": {"type": "boolean", "description": "Include pattern details (severity, type, count)", "default": False},
+                            "verbose": {
+                                "type": "boolean",
+                                "description": "Include pattern details (severity, type, count)",
+                                "default": False,
+                            },
                         },
                         "required": [],
                     },
@@ -1916,8 +2473,14 @@ def cmd_mcp(args):
                         "type": "object",
                         "properties": {
                             "file": {"type": "string", "description": "Path to APK file"},
-                            "output_dir": {"type": "string", "description": "Output directory for decompiled source (auto-generated temp dir if not set)"},
-                            "jadx_args": {"type": "string", "description": "Extra jadx arguments (e.g. '--threads-count 5 --deobf')"},
+                            "output_dir": {
+                                "type": "string",
+                                "description": "Output directory for decompiled source (auto-generated temp dir if not set)",
+                            },
+                            "jadx_args": {
+                                "type": "string",
+                                "description": "Extra jadx arguments (e.g. '--threads-count 5 --deobf')",
+                            },
                         },
                         "required": ["file"],
                     },
@@ -1928,11 +2491,27 @@ def cmd_mcp(args):
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "dir": {"type": "string", "description": "Path to decompiled source directory (from apkleaks_decompile output)"},
+                            "dir": {
+                                "type": "string",
+                                "description": "Path to decompiled source directory (from apkleaks_decompile output)",
+                            },
                             "pattern": {"type": "string", "description": "Regex pattern to search for"},
-                            "type": {"type": "string", "description": "File type filter", "enum": ["java", "xml", "json", "smali", "all"], "default": "all"},
-                            "context": {"type": "number", "description": "Number of context lines around each match", "default": 0},
-                            "limit": {"type": "number", "description": "Maximum number of results to return", "default": 50},
+                            "type": {
+                                "type": "string",
+                                "description": "File type filter",
+                                "enum": ["java", "xml", "json", "smali", "all"],
+                                "default": "all",
+                            },
+                            "context": {
+                                "type": "number",
+                                "description": "Number of context lines around each match",
+                                "default": 0,
+                            },
+                            "limit": {
+                                "type": "number",
+                                "description": "Maximum number of results to return",
+                                "default": 50,
+                            },
                         },
                         "required": ["dir", "pattern"],
                     },
@@ -1943,7 +2522,10 @@ def cmd_mcp(args):
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "category": {"type": "string", "description": "Finding category name (e.g. 'Amazon_AWS_Access_Key_ID', 'Slack_Token', 'Google_API_Key')"},
+                            "category": {
+                                "type": "string",
+                                "description": "Finding category name (e.g. 'Amazon_AWS_Access_Key_ID', 'Slack_Token', 'Google_API_Key')",
+                            },
                         },
                         "required": ["category"],
                     },
@@ -1954,9 +2536,20 @@ def cmd_mcp(args):
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "name": {"type": "string", "description": "Unique rule name (e.g. 'MyApp_API_Key'). Use snake_case."},
-                            "regex": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}], "description": "Regex pattern(s). String for single, array for multi-pattern rules."},
-                            "severity": {"type": "string", "description": "Severity level", "enum": ["critical", "high", "medium", "low", "info"], "default": "medium"},
+                            "name": {
+                                "type": "string",
+                                "description": "Unique rule name (e.g. 'MyApp_API_Key'). Use snake_case.",
+                            },
+                            "regex": {
+                                "oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
+                                "description": "Regex pattern(s). String for single, array for multi-pattern rules.",
+                            },
+                            "severity": {
+                                "type": "string",
+                                "description": "Severity level",
+                                "enum": ["critical", "high", "medium", "low", "info"],
+                                "default": "medium",
+                            },
                         },
                         "required": ["name", "regex"],
                     },
@@ -1978,10 +2571,21 @@ def cmd_mcp(args):
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "name": {"type": "string", "description": "Rule name for reference (optional, defaults to 'test_rule')"},
+                            "name": {
+                                "type": "string",
+                                "description": "Rule name for reference (optional, defaults to 'test_rule')",
+                            },
                             "regex": {"type": "string", "description": "Regex pattern to test"},
-                            "sample": {"type": "string", "description": "Sample text to test the regex against (optional)"},
-                            "severity": {"type": "string", "description": "Severity level for the rule", "enum": ["critical", "high", "medium", "low", "info"], "default": "medium"},
+                            "sample": {
+                                "type": "string",
+                                "description": "Sample text to test the regex against (optional)",
+                            },
+                            "severity": {
+                                "type": "string",
+                                "description": "Severity level for the rule",
+                                "enum": ["critical", "high", "medium", "low", "info"],
+                                "default": "medium",
+                            },
                         },
                         "required": ["regex"],
                     },
@@ -1999,7 +2603,12 @@ def cmd_mcp(args):
                         "type": "object",
                         "properties": {
                             "file": {"type": "string", "description": "Path to APK or DEX file"},
-                            "mode": {"type": "string", "description": "What to list: 'classes' (default) or 'methods'", "enum": ["classes", "methods"], "default": "classes"},
+                            "mode": {
+                                "type": "string",
+                                "description": "What to list: 'classes' (default) or 'methods'",
+                                "enum": ["classes", "methods"],
+                                "default": "classes",
+                            },
                         },
                         "required": ["file"],
                     },
@@ -2011,7 +2620,10 @@ def cmd_mcp(args):
                         "type": "object",
                         "properties": {
                             "file": {"type": "string", "description": "Path to APK or DEX file"},
-                            "output_dir": {"type": "string", "description": "Output directory for smali files (auto-created if omitted)"},
+                            "output_dir": {
+                                "type": "string",
+                                "description": "Output directory for smali files (auto-created if omitted)",
+                            },
                         },
                         "required": ["file"],
                     },
@@ -2028,8 +2640,16 @@ def cmd_mcp(args):
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "transport": {"type": "string", "description": "Connection transport: 'usb' (default) or 'remote'", "enum": ["usb", "remote"], "default": "usb"},
-                            "host": {"type": "string", "description": "Remote host for remote transport (e.g. '192.168.1.10:27042')"},
+                            "transport": {
+                                "type": "string",
+                                "description": "Connection transport: 'usb' (default) or 'remote'",
+                                "enum": ["usb", "remote"],
+                                "default": "usb",
+                            },
+                            "host": {
+                                "type": "string",
+                                "description": "Remote host for remote transport (e.g. '192.168.1.10:27042')",
+                            },
                         },
                         "required": [],
                     },
@@ -2040,9 +2660,17 @@ def cmd_mcp(args):
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "class_name": {"type": "string", "description": "Fully-qualified Java class name (e.g. 'com.example.SecretManager')"},
+                            "class_name": {
+                                "type": "string",
+                                "description": "Fully-qualified Java class name (e.g. 'com.example.SecretManager')",
+                            },
                             "method_name": {"type": "string", "description": "Method name to hook"},
-                            "hook_type": {"type": "string", "description": "Hook style: 'method' (single method), 'constructor' ($init), or 'class' (all methods)", "enum": ["method", "constructor", "class"], "default": "method"},
+                            "hook_type": {
+                                "type": "string",
+                                "description": "Hook style: 'method' (single method), 'constructor' ($init), or 'class' (all methods)",
+                                "enum": ["method", "constructor", "class"],
+                                "default": "method",
+                            },
                         },
                         "required": [],
                     },
@@ -2060,8 +2688,18 @@ def cmd_mcp(args):
                         "type": "object",
                         "properties": {
                             "file": {"type": "string", "description": "Path to the native binary (.so or ELF)"},
-                            "filter": {"type": "string", "description": "Symbol filter: 'all', 'exported' (defined, non-UND), 'imported' (UND)", "enum": ["all", "exported", "imported", "undefined"], "default": "all"},
-                            "tool": {"type": "string", "description": "Preferred tool: 'auto', 'readelf', or 'nm'", "enum": ["auto", "readelf", "nm"], "default": "auto"},
+                            "filter": {
+                                "type": "string",
+                                "description": "Symbol filter: 'all', 'exported' (defined, non-UND), 'imported' (UND)",
+                                "enum": ["all", "exported", "imported", "undefined"],
+                                "default": "all",
+                            },
+                            "tool": {
+                                "type": "string",
+                                "description": "Preferred tool: 'auto', 'readelf', or 'nm'",
+                                "enum": ["auto", "readelf", "nm"],
+                                "default": "auto",
+                            },
                         },
                         "required": ["file"],
                     },
@@ -2079,7 +2717,11 @@ def cmd_mcp(args):
                         "type": "object",
                         "properties": {
                             "bundle_id": {"type": "string", "description": "App bundle ID (e.g. 'com.example.App')"},
-                            "output_dir": {"type": "string", "description": "Output directory for the dumped IPA", "default": "/tmp/ios_dump"},
+                            "output_dir": {
+                                "type": "string",
+                                "description": "Output directory for the dumped IPA",
+                                "default": "/tmp/ios_dump",
+                            },
                             "host": {"type": "string", "description": "SSH host (default: 127.0.0.1 via iproxy)"},
                             "port": {"type": "integer", "description": "SSH port (default: 2222 via iproxy)"},
                         },
@@ -2115,8 +2757,16 @@ def cmd_mcp(args):
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "arch": {"type": "string", "description": "CPU architecture", "enum": ["arm64", "arm", "x86", "x86_64"], "default": "arm64"},
-                            "purpose": {"type": "string", "description": "Brief description of what to emulate (used in script comments)"},
+                            "arch": {
+                                "type": "string",
+                                "description": "CPU architecture",
+                                "enum": ["arm64", "arm", "x86", "x86_64"],
+                                "default": "arm64",
+                            },
+                            "purpose": {
+                                "type": "string",
+                                "description": "Brief description of what to emulate (used in script comments)",
+                            },
                         },
                         "required": [],
                     },
@@ -2128,7 +2778,12 @@ def cmd_mcp(args):
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "task": {"type": "string", "description": "Script task", "enum": ["rename", "xrefs", "strings", "struct", "api_log"], "default": "rename"},
+                            "task": {
+                                "type": "string",
+                                "description": "Script task",
+                                "enum": ["rename", "xrefs", "strings", "struct", "api_log"],
+                                "default": "rename",
+                            },
                         },
                         "required": [],
                     },
@@ -2140,7 +2795,12 @@ def cmd_mcp(args):
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "backend": {"type": "string", "description": "Scripting backend", "enum": ["python", "gdb", "frida"], "default": "python"},
+                            "backend": {
+                                "type": "string",
+                                "description": "Scripting backend",
+                                "enum": ["python", "gdb", "frida"],
+                                "default": "python",
+                            },
                         },
                         "required": [],
                     },
@@ -2192,7 +2852,6 @@ def cmd_mcp(args):
             ]
             return {"jsonrpc": "2.0", "result": {"tools": tools}, "id": req_id}
 
-
         # ── resources/list — expose readable resources ──
         if method == "resources/list":
             resources = [
@@ -2223,7 +2882,6 @@ def cmd_mcp(args):
             ]
             return {"jsonrpc": "2.0", "result": {"resources": resources}, "id": req_id}
 
-
         # ── resources/read — read a resource by URI ──
         if method == "resources/read":
             uri = params.get("uri", "")
@@ -2233,24 +2891,40 @@ def cmd_mcp(args):
                 try:
                     with open(regexes_path, "r") as f:
                         content = f.read()
-                    return {"jsonrpc": "2.0", "result": {
-                        "contents": [{"uri": uri, "mimeType": "application/json", "text": content}],
-                    }, "id": req_id}
+                    return {
+                        "jsonrpc": "2.0",
+                        "result": {
+                            "contents": [{"uri": uri, "mimeType": "application/json", "text": content}],
+                        },
+                        "id": req_id,
+                    }
                 except Exception as e:
                     return {"jsonrpc": "2.0", "error": {"code": -32000, "message": str(e)}, "id": req_id}
             elif uri == "apkleaks:///config/severity-map":
-                return {"jsonrpc": "2.0", "result": {
-                    "contents": [{"uri": uri, "mimeType": "application/json", "text": json.dumps(SEVERITY_MAP)}],
-                }, "id": req_id}
+                return {
+                    "jsonrpc": "2.0",
+                    "result": {
+                        "contents": [{"uri": uri, "mimeType": "application/json", "text": json.dumps(SEVERITY_MAP)}],
+                    },
+                    "id": req_id,
+                }
             elif uri == "apkleaks:///config/explanations":
-                return {"jsonrpc": "2.0", "result": {
-                    "contents": [{"uri": uri, "mimeType": "application/json", "text": json.dumps(EXPLANATIONS)}],
-                }, "id": req_id}
+                return {
+                    "jsonrpc": "2.0",
+                    "result": {
+                        "contents": [{"uri": uri, "mimeType": "application/json", "text": json.dumps(EXPLANATIONS)}],
+                    },
+                    "id": req_id,
+                }
             # Dynamic resource: read a file from decompiled source
             elif uri.startswith("apkleaks:///source/"):
-                file_path = uri[len("apkleaks:///source/"):]
+                file_path = uri[len("apkleaks:///source/") :]
                 if not os.path.isfile(file_path):
-                    return {"jsonrpc": "2.0", "error": {"code": -32000, "message": f"File not found: {file_path}"}, "id": req_id}
+                    return {
+                        "jsonrpc": "2.0",
+                        "error": {"code": -32000, "message": f"File not found: {file_path}"},
+                        "id": req_id,
+                    }
                 try:
                     with open(file_path, "r", errors="ignore") as f:
                         content = f.read()
@@ -2263,14 +2937,21 @@ def cmd_mcp(args):
                         mime = "application/json"
                     elif file_path.endswith(".smali"):
                         mime = "text/plain"
-                    return {"jsonrpc": "2.0", "result": {
-                        "contents": [{"uri": uri, "mimeType": mime, "text": content}],
-                    }, "id": req_id}
+                    return {
+                        "jsonrpc": "2.0",
+                        "result": {
+                            "contents": [{"uri": uri, "mimeType": mime, "text": content}],
+                        },
+                        "id": req_id,
+                    }
                 except Exception as e:
                     return {"jsonrpc": "2.0", "error": {"code": -32000, "message": str(e)}, "id": req_id}
             else:
-                return {"jsonrpc": "2.0", "error": {"code": -32000, "message": f"Unknown resource URI: {uri}"}, "id": req_id}
-
+                return {
+                    "jsonrpc": "2.0",
+                    "error": {"code": -32000, "message": f"Unknown resource URI: {uri}"},
+                    "id": req_id,
+                }
 
         # ── prompts/list — pre-built analysis templates ──
         if method == "prompts/list":
@@ -2280,7 +2961,11 @@ def cmd_mcp(args):
                     "description": "Full security audit of an APK — scan, extract metadata, identify critical findings, and generate remediation advice",
                     "arguments": [
                         {"name": "apk_path", "description": "Path to the APK file to audit", "required": True},
-                        {"name": "severity_filter", "description": "Minimum severity to report (critical/high/medium/low/info)", "required": False},
+                        {
+                            "name": "severity_filter",
+                            "description": "Minimum severity to report (critical/high/medium/low/info)",
+                            "required": False,
+                        },
                     ],
                 },
                 {
@@ -2315,8 +3000,16 @@ def cmd_mcp(args):
                     "name": "frida-session",
                     "description": "Set up a Frida instrumentation session — check prerequisites, list processes, generate hook scripts",
                     "arguments": [
-                        {"name": "apk_path", "description": "Path to the APK (used to identify target package)", "required": False},
-                        {"name": "class_name", "description": "Class to hook (e.g. com.example.AuthManager)", "required": False},
+                        {
+                            "name": "apk_path",
+                            "description": "Path to the APK (used to identify target package)",
+                            "required": False,
+                        },
+                        {
+                            "name": "class_name",
+                            "description": "Class to hook (e.g. com.example.AuthManager)",
+                            "required": False,
+                        },
                         {"name": "method_name", "description": "Method to hook", "required": False},
                     ],
                 },
@@ -2337,7 +3030,6 @@ def cmd_mcp(args):
             ]
             return {"jsonrpc": "2.0", "result": {"prompts": prompts}, "id": req_id}
 
-
         # ── prompts/get — return prompt text with arguments substituted ──
         if method == "prompts/get":
             prompt_name = params.get("name", "")
@@ -2347,9 +3039,11 @@ def cmd_mcp(args):
 
             PROMPT_TEMPLATES = {
                 "security-audit": [
-                    {"role": "user", "content": {
-                        "type": "text",
-                        "text": f"""Perform a full security audit of the APK at '{apk_path}'.
+                    {
+                        "role": "user",
+                        "content": {
+                            "type": "text",
+                            "text": f"""Perform a full security audit of the APK at '{apk_path}'.
 
 Step 1: Run apkleaks_check to verify prerequisites
 Step 2: Run apkleaks_info to extract metadata (package, permissions, activities)
@@ -2360,12 +3054,15 @@ Step 5: Summarize all findings in a structured audit report with:
   - Critical findings (what was leaked, where, impact)
   - Remediation actions (rotate credentials, remove hardcoded keys)
   - Risk rating (Critical/High/Medium/Low based on findings)""",
-                    }},
+                        },
+                    },
                 ],
                 "credential-rotation": [
-                    {"role": "user", "content": {
-                        "type": "text",
-                        "text": f"""Analyze the APK at '{apk_path}' and generate a credential rotation plan.
+                    {
+                        "role": "user",
+                        "content": {
+                            "type": "text",
+                            "text": f"""Analyze the APK at '{apk_path}' and generate a credential rotation plan.
 
 Step 1: Run apkleaks_scan to find all leaked credentials
 Step 2: For each finding category, run apkleaks_explain to understand what was leaked
@@ -2375,12 +3072,15 @@ Step 3: Generate a rotation plan with:
   - Rotation URL (where to perform the action)
   - Monitoring action (what to watch after rotation)
   - Priority (Critical = immediate, High = within 24h, Medium = within 1 week)""",
-                    }},
+                        },
+                    },
                 ],
                 "api-inventory": [
-                    {"role": "user", "content": {
-                        "type": "text",
-                        "text": f"""Extract and catalog all API endpoints from the APK at '{apk_path}'.
+                    {
+                        "role": "user",
+                        "content": {
+                            "type": "text",
+                            "text": f"""Extract and catalog all API endpoints from the APK at '{apk_path}'.
 
 Step 1: Run apkleaks_decompile to get the Java source
 Step 2: Run apkleaks_search on the decompiled dir with pattern for URLs and endpoints
@@ -2390,12 +3090,15 @@ Step 3: Catalog each finding as:
   - Authentication requirement (if identifiable)
   - Data exposure risk (what data this endpoint handles)
 Step 4: Identify backend infrastructure domains and IPs""",
-                    }},
+                        },
+                    },
                 ],
                 "permission-risk": [
-                    {"role": "user", "content": {
-                        "type": "text",
-                        "text": f"""Analyze the permissions of the APK at '{apk_path}' and assess risk.
+                    {
+                        "role": "user",
+                        "content": {
+                            "type": "text",
+                            "text": f"""Analyze the permissions of the APK at '{apk_path}' and assess risk.
 
 Step 1: Run apkleaks_info to get the permission list
 Step 2: Categorize permissions by risk level:
@@ -2404,42 +3107,62 @@ Step 2: Categorize permissions by risk level:
   - Low: VIBRATE, WAKE_LOCK, etc.
 Step 3: Identify dangerous combinations (e.g. CAMERA + INTERNET = photo exfiltration)
 Step 4: Assess overall risk and suggest permission reduction""",
-                    }},
+                        },
+                    },
                 ],
                 "dex-analysis": [
-                    {"role": "user", "content": {
-                        "type": "text",
-                        "text": f"""Perform a full DEX bytecode analysis of '{prompt_args.get("file", "PATH_TO_DEX_OR_APK")}'.\n\nStep 1: Run rev_dex_check to verify tool prerequisites (dexdump/baksmali/apktool)\nStep 2: Run rev_dex_list with mode='classes' to enumerate all classes\nStep 3: Run rev_dex_disasm to decompile to smali bytecode\nStep 4: Search for suspicious patterns in smali:\n  - Native method declarations (native keyword)\n  - Reflection usage (Class.forName, getDeclaredMethod)\n  - Crypto operations (Cipher, SecretKeySpec)\n  - Network operations (OkHttpClient, HttpURLConnection)\nStep 5: Summarize: class count, suspicious patterns found, risk assessment""",
-                    }},
+                    {
+                        "role": "user",
+                        "content": {
+                            "type": "text",
+                            "text": f"""Perform a full DEX bytecode analysis of '{prompt_args.get("file", "PATH_TO_DEX_OR_APK")}'.\n\nStep 1: Run rev_dex_check to verify tool prerequisites (dexdump/baksmali/apktool)\nStep 2: Run rev_dex_list with mode='classes' to enumerate all classes\nStep 3: Run rev_dex_disasm to decompile to smali bytecode\nStep 4: Search for suspicious patterns in smali:\n  - Native method declarations (native keyword)\n  - Reflection usage (Class.forName, getDeclaredMethod)\n  - Crypto operations (Cipher, SecretKeySpec)\n  - Network operations (OkHttpClient, HttpURLConnection)\nStep 5: Summarize: class count, suspicious patterns found, risk assessment""",
+                        },
+                    },
                 ],
                 "frida-session": [
-                    {"role": "user", "content": {
-                        "type": "text",
-                        "text": f"""Set up a Frida dynamic instrumentation session.\n\nStep 1: Run rev_frida_check to verify Frida installation\nStep 2: Run rev_frida_ps to list running processes on the connected device\nStep 3: Run rev_frida_hook with class_name='{prompt_args.get("class_name", "com.example.TargetClass")}' and method_name='{prompt_args.get("method_name", "targetMethod")}'\nStep 4: Provide instructions to inject the hook:\n  frida -U -f <package_name> -l hook.js --no-pause\nStep 5: Describe what to look for in the Frida output (arguments, return values, stack traces)""",
-                    }},
+                    {
+                        "role": "user",
+                        "content": {
+                            "type": "text",
+                            "text": f"""Set up a Frida dynamic instrumentation session.\n\nStep 1: Run rev_frida_check to verify Frida installation\nStep 2: Run rev_frida_ps to list running processes on the connected device\nStep 3: Run rev_frida_hook with class_name='{prompt_args.get("class_name", "com.example.TargetClass")}' and method_name='{prompt_args.get("method_name", "targetMethod")}'\nStep 4: Provide instructions to inject the hook:\n  frida -U -f <package_name> -l hook.js --no-pause\nStep 5: Describe what to look for in the Frida output (arguments, return values, stack traces)""",
+                        },
+                    },
                 ],
                 "symbol-recovery": [
-                    {"role": "user", "content": {
-                        "type": "text",
-                        "text": f"""Extract and analyze native library symbols from '{prompt_args.get("apk_path", "PATH_TO_APK_OR_SO")}'.\n\nStep 1: Run rev_symbol_check to verify readelf/nm availability\nStep 2: Run rev_symbol_extract with filter='exported' to find public API surface\nStep 3: Run rev_symbol_extract with filter='imported' to find dependencies\nStep 4: Identify interesting symbols:\n  - JNI methods (Java_com_* prefix)\n  - Security-sensitive names (encrypt, decrypt, sign, verify, hash)\n  - Network/socket functions\nStep 5: Cross-reference with apkleaks_scan findings for secret exposure risk""",
-                    }},
+                    {
+                        "role": "user",
+                        "content": {
+                            "type": "text",
+                            "text": f"""Extract and analyze native library symbols from '{prompt_args.get("apk_path", "PATH_TO_APK_OR_SO")}'.\n\nStep 1: Run rev_symbol_check to verify readelf/nm availability\nStep 2: Run rev_symbol_extract with filter='exported' to find public API surface\nStep 3: Run rev_symbol_extract with filter='imported' to find dependencies\nStep 4: Identify interesting symbols:\n  - JNI methods (Java_com_* prefix)\n  - Security-sensitive names (encrypt, decrypt, sign, verify, hash)\n  - Network/socket functions\nStep 5: Cross-reference with apkleaks_scan findings for secret exposure risk""",
+                        },
+                    },
                 ],
                 "ios-security-audit": [
-                    {"role": "user", "content": {
-                        "type": "text",
-                        "text": f"""Perform an iOS security audit for bundle ID '{prompt_args.get("bundle_id", "com.example.App")}'.\n\nStep 1: Run rev_ios_check to verify prerequisites (Frida, frida-ios-dump, class-dump)\nStep 2: Run rev_ios_dump_cmd to generate the IPA extraction workflow\nStep 3: Walk through the dump procedure step-by-step\nStep 4: After extraction, run class-dump for Objective-C headers\nStep 5: Identify security concerns:\n  - Hardcoded credentials in strings\n  - Insecure NSURLSession configuration\n  - Keychain usage (or lack thereof)\n  - Jailbreak detection bypass opportunities""",
-                    }},
+                    {
+                        "role": "user",
+                        "content": {
+                            "type": "text",
+                            "text": f"""Perform an iOS security audit for bundle ID '{prompt_args.get("bundle_id", "com.example.App")}'.\n\nStep 1: Run rev_ios_check to verify prerequisites (Frida, frida-ios-dump, class-dump)\nStep 2: Run rev_ios_dump_cmd to generate the IPA extraction workflow\nStep 3: Walk through the dump procedure step-by-step\nStep 4: After extraction, run class-dump for Objective-C headers\nStep 5: Identify security concerns:\n  - Hardcoded credentials in strings\n  - Insecure NSURLSession configuration\n  - Keychain usage (or lack thereof)\n  - Jailbreak detection bypass opportunities""",
+                        },
+                    },
                 ],
             }
 
             if prompt_name not in PROMPT_TEMPLATES:
-                return {"jsonrpc": "2.0", "error": {"code": -32601, "message": f"Unknown prompt: {prompt_name}"}, "id": req_id}
+                return {
+                    "jsonrpc": "2.0",
+                    "error": {"code": -32601, "message": f"Unknown prompt: {prompt_name}"},
+                    "id": req_id,
+                }
 
-            return {"jsonrpc": "2.0", "result": {
-                "description": f"Pre-built template: {prompt_name}",
-                "messages": PROMPT_TEMPLATES[prompt_name],
-            }, "id": req_id}
-
+            return {
+                "jsonrpc": "2.0",
+                "result": {
+                    "description": f"Pre-built template: {prompt_name}",
+                    "messages": PROMPT_TEMPLATES[prompt_name],
+                },
+                "id": req_id,
+            }
 
         # ── logging/setLevel — accept log level from client ──
         if method == "logging/setLevel":
@@ -2570,14 +3293,16 @@ Step 4: Assess overall risk and suggest permission reduction""",
 
 # ─── main ───────────────────────────────────────────────────────
 
+
 def main():
     parser = argparse.ArgumentParser(
         prog="apkleaks-ai-cli",
         description="APKLeaks AI-CLI — Structured JSON interface for AI agents",
     )
     parser.add_argument("--version", action="version", version=f"apkleaks-ai-cli {VERSION}")
-    parser.add_argument("--help-json", action="store_true",
-                        help="Print tool schema as JSON and exit (for AI discovery)")
+    parser.add_argument(
+        "--help-json", action="store_true", help="Print tool schema as JSON and exit (for AI discovery)"
+    )
     subparsers = parser.add_subparsers(dest="command", help="Available subcommands")
 
     # schema
@@ -2603,9 +3328,14 @@ def main():
     p_scan.add_argument("-f", "--file", dest="file", required=True, help="APK file path")
     p_scan.add_argument("-p", "--pattern", dest="pattern", default=None, help="Custom pattern file")
     p_scan.add_argument("-a", "--args", dest="jadx_args", default=None, help="Additional jadx arguments")
-    p_scan.add_argument("-s", "--severity", dest="severity", default=None,
-                        choices=["critical", "high", "medium", "low", "info"],
-                        help="Filter results by minimum severity")
+    p_scan.add_argument(
+        "-s",
+        "--severity",
+        dest="severity",
+        default=None,
+        choices=["critical", "high", "medium", "low", "info"],
+        help="Filter results by minimum severity",
+    )
     p_scan.add_argument("-o", "--output", dest="output", default=None, help="Save results to file")
     p_scan.set_defaults(func=cmd_scan)
 
@@ -2627,42 +3357,153 @@ def main():
     p_search.add_argument("-d", "--dir", dest="dir", required=True, help="Decompiled source directory")
     p_search.add_argument("-p", "--pattern", dest="pattern", required=True, help="Regex pattern to search")
     p_search.add_argument("-l", "--limit", dest="limit", type=int, default=500, help="Max results")
-    p_search.add_argument("-t", "--type", dest="type", default="all",
-                          choices=["java", "xml", "json", "smali", "all"], help="File type filter")
-    p_search.add_argument("-c", "--context", dest="context", type=int, default=0,
-                          help="Context lines before/after match")
+    p_search.add_argument(
+        "-t",
+        "--type",
+        dest="type",
+        default="all",
+        choices=["java", "xml", "json", "smali", "all"],
+        help="File type filter",
+    )
+    p_search.add_argument(
+        "-c", "--context", dest="context", type=int, default=0, help="Context lines before/after match"
+    )
     p_search.set_defaults(func=cmd_search)
 
     # explain
     p_explain = subparsers.add_parser("explain", help="Explain a finding category")
-    p_explain.add_argument("-c", "--category", dest="category", required=True,
-                           help="Finding category name to explain")
+    p_explain.add_argument("-c", "--category", dest="category", required=True, help="Finding category name to explain")
     p_explain.set_defaults(func=cmd_explain)
 
     # rule-add
     p_rule_add = subparsers.add_parser("rule-add", help="Add a custom detection rule at runtime")
-    p_rule_add.add_argument("-n", "--name", dest="name", required=True,
-                            help="Rule name (e.g. My_Custom_Key)")
-    p_rule_add.add_argument("-r", "--regex", dest="regex", required=True,
-                            help="Regex pattern string")
-    p_rule_add.add_argument("-s", "--severity", dest="severity", default="medium",
-                            choices=["critical", "high", "medium", "low", "info"],
-                            help="Severity level (default: medium)")
+    p_rule_add.add_argument("-n", "--name", dest="name", required=True, help="Rule name (e.g. My_Custom_Key)")
+    p_rule_add.add_argument("-r", "--regex", dest="regex", required=True, help="Regex pattern string")
+    p_rule_add.add_argument(
+        "-s",
+        "--severity",
+        dest="severity",
+        default="medium",
+        choices=["critical", "high", "medium", "low", "info"],
+        help="Severity level (default: medium)",
+    )
     p_rule_add.set_defaults(func=cmd_rule_add)
 
     # rule-remove
     p_rule_remove = subparsers.add_parser("rule-remove", help="Remove a custom runtime rule")
-    p_rule_remove.add_argument("-n", "--name", dest="name", required=True,
-                               help="Rule name to remove")
+    p_rule_remove.add_argument("-n", "--name", dest="name", required=True, help="Rule name to remove")
     p_rule_remove.set_defaults(func=cmd_rule_remove)
 
     # rule-test
     p_rule_test = subparsers.add_parser("rule-test", help="Test a regex pattern against sample text")
-    p_rule_test.add_argument("-r", "--regex", dest="regex", required=True,
-                             help="Regex pattern to test")
-    p_rule_test.add_argument("-t", "--text", dest="text", required=True,
-                             help="Sample text to test against")
+    p_rule_test.add_argument("-r", "--regex", dest="regex", required=True, help="Regex pattern to test")
+    p_rule_test.add_argument("-t", "--text", dest="text", required=True, help="Sample text to test against")
     p_rule_test.set_defaults(func=cmd_rule_test)
+
+    # ── rev-dex-dumper ──
+    p_rev_dex_check = subparsers.add_parser("rev_dex_check", help="Check DEX analysis tools")
+    p_rev_dex_check.set_defaults(func=cmd_rev_dex_check)
+
+    p_rev_dex_list = subparsers.add_parser("rev_dex_list", help="List classes/methods from DEX/APK")
+    p_rev_dex_list.add_argument("-f", "--file", dest="file", help="APK or DEX file")
+    p_rev_dex_list.add_argument("-m", "--mode", dest="mode", default="classes", choices=["classes", "methods"])
+    p_rev_dex_list.set_defaults(func=cmd_rev_dex_list)
+
+    p_rev_dex_disasm = subparsers.add_parser("rev_dex_disasm", help="Disassemble DEX/APK to smali")
+    p_rev_dex_disasm.add_argument("-f", "--file", dest="file", help="APK or DEX file")
+    p_rev_dex_disasm.add_argument("-o", "--output-dir", dest="output_dir", help="Output directory")
+    p_rev_dex_disasm.set_defaults(func=cmd_rev_dex_disasm)
+
+    # ── rev-frida ──
+    p_rev_frida_check = subparsers.add_parser("rev_frida_check", help="Check Frida prerequisites")
+    p_rev_frida_check.set_defaults(func=cmd_rev_frida_check)
+
+    p_rev_frida_ps = subparsers.add_parser("rev_frida_ps", help="List processes via frida-ps")
+    p_rev_frida_ps.add_argument("-t", "--transport", dest="transport", default="usb", choices=["usb", "remote"])
+    p_rev_frida_ps.add_argument("-H", "--host", dest="host", help="Remote host")
+    p_rev_frida_ps.set_defaults(func=cmd_rev_frida_ps)
+
+    p_rev_frida_hook = subparsers.add_parser("rev_frida_hook", help="Generate Frida hook script")
+    p_rev_frida_hook.add_argument("-c", "--class-name", dest="class_name", default="com.example.TargetClass")
+    p_rev_frida_hook.add_argument("-m", "--method-name", dest="method_name", default="targetMethod")
+    p_rev_frida_hook.add_argument(
+        "-t", "--hook-type", dest="hook_type", default="method", choices=["method", "constructor", "class"]
+    )
+    p_rev_frida_hook.set_defaults(func=cmd_rev_frida_hook)
+
+    # ── rev-symbol ──
+    p_rev_symbol_check = subparsers.add_parser("rev_symbol_check", help="Check binary analysis tools")
+    p_rev_symbol_check.set_defaults(func=cmd_rev_symbol_check)
+
+    p_rev_symbol_extract = subparsers.add_parser("rev_symbol_extract", help="Extract symbol table from binary")
+    p_rev_symbol_extract.add_argument("-f", "--file", dest="file", help="Native .so or ELF file")
+    p_rev_symbol_extract.add_argument(
+        "--filter", dest="filter", default="all", choices=["all", "exported", "imported", "undefined"]
+    )
+    p_rev_symbol_extract.add_argument("--tool", dest="tool", default="auto", choices=["auto", "readelf", "nm"])
+    p_rev_symbol_extract.set_defaults(func=cmd_rev_symbol_extract)
+
+    # ── rev-ios-dump ──
+    p_rev_ios_check = subparsers.add_parser("rev_ios_check", help="Check iOS dump prerequisites")
+    p_rev_ios_check.set_defaults(func=cmd_rev_ios_check)
+
+    p_rev_ios_dump_cmd = subparsers.add_parser("rev_ios_dump_cmd", help="Generate iOS dump workflow")
+    p_rev_ios_dump_cmd.add_argument("-b", "--bundle-id", dest="bundle_id", default="com.example.App")
+    p_rev_ios_dump_cmd.add_argument("-o", "--output-dir", dest="output_dir", default="/tmp/ios_dump")
+    p_rev_ios_dump_cmd.add_argument("-H", "--host", dest="host", default="127.0.0.1")
+    p_rev_ios_dump_cmd.add_argument("-p", "--port", dest="port", type=int, default=2222)
+    p_rev_ios_dump_cmd.set_defaults(func=cmd_rev_ios_dump_cmd)
+
+    # ── rev-u3d-dump ──
+    p_rev_u3d_identify = subparsers.add_parser("rev_u3d_identify", help="Detect Unity version and backend")
+    p_rev_u3d_identify.add_argument("-f", "--file", dest="file", help="APK file")
+    p_rev_u3d_identify.set_defaults(func=cmd_rev_u3d_identify)
+
+    p_rev_u3d_check = subparsers.add_parser("rev_u3d_check", help="Check Unity3D tools")
+    p_rev_u3d_check.set_defaults(func=cmd_rev_u3d_check)
+
+    # ── rev-unicorn-debug ──
+    p_rev_unicorn_check = subparsers.add_parser("rev_unicorn_check", help="Check Unicorn Engine")
+    p_rev_unicorn_check.set_defaults(func=cmd_rev_unicorn_check)
+
+    p_rev_unicorn_template = subparsers.add_parser("rev_unicorn_template", help="Generate Unicorn emulation script")
+    p_rev_unicorn_template.add_argument("-a", "--arch", dest="arch", default="arm64", help="Target architecture")
+    p_rev_unicorn_template.add_argument("-p", "--purpose", dest="purpose", default="emulate a target function")
+    p_rev_unicorn_template.set_defaults(func=cmd_rev_unicorn_template)
+
+    # ── rev-idapython ──
+    p_rev_ida_template = subparsers.add_parser("rev_ida_template", help="Generate IDAPython script")
+    p_rev_ida_template.add_argument("-t", "--task", dest="task", default="rename", help="IDAPython task template")
+    p_rev_ida_template.set_defaults(func=cmd_rev_ida_template)
+
+    # ── rev-struct ──
+    p_rev_struct_template = subparsers.add_parser("rev_struct_template", help="Generate struct recovery script")
+    p_rev_struct_template.add_argument(
+        "-b", "--backend", dest="backend", default="python", help="Recovery backend (python/gdb/frida)"
+    )
+    p_rev_struct_template.set_defaults(func=cmd_rev_struct_template)
+
+    # ── webapp ──
+    p_webapp_start = subparsers.add_parser("webapp_start", help="Start the webapp server")
+    p_webapp_start.add_argument("--host", dest="host", default="0.0.0.0")
+    p_webapp_start.add_argument("--port", dest="port", type=int, default=7788)
+    p_webapp_start.set_defaults(func=cmd_webapp_start)
+
+    p_webapp_status = subparsers.add_parser("webapp_status", help="Check webapp server status")
+    p_webapp_status.add_argument("--port", dest="port", type=int, default=7788)
+    p_webapp_status.set_defaults(func=cmd_webapp_status)
+
+    p_webapp_control = subparsers.add_parser("webapp_control", help="Send GUI-control command to webapp")
+    p_webapp_control.add_argument(
+        "-a",
+        "--action",
+        dest="action",
+        default="state",
+        choices=["navigate", "upload", "scan", "export", "clear", "toast", "state"],
+    )
+    p_webapp_control.add_argument("--params", dest="params", default="{}")
+    p_webapp_control.add_argument("--port", dest="port", type=int, default=7788)
+    p_webapp_control.set_defaults(func=cmd_webapp_control)
 
     # mcp
     p_mcp = subparsers.add_parser("mcp", help="Run as MCP server over stdio")

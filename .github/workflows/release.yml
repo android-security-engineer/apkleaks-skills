@@ -1,0 +1,83 @@
+name: Release
+
+# Bundles the installable Claude Code plugin archive and cuts a GitHub Release
+# so other agents can install it from a Release asset:
+#   * /plugin marketplace add android-security-engineer/apkleaks-skills
+#   * /plugin install apkleaks                         # -> downloads apkleaks-plugin.zip
+#   * claude --plugin-url https://…/releases/latest/download/apkleaks-plugin.zip
+#
+# Quality gate (ruff + pytest) runs first; a failing gate aborts the release.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing git tag to release (e.g. v2.6.3)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  quality:
+    name: ruff + pytest gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install dev dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint with ruff
+        run: ruff check apkleaks/ apkleaks-ai-cli.py apkleaks.py webapp/server.py tests/ scripts/
+
+      - name: Run tests
+        run: pytest
+
+  package:
+    name: Build plugin archive + create Release
+    needs: quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Resolve version from tag
+        id: version
+        run: |
+          TAG="${{ github.event_name == 'push' && github.ref_name || github.event.inputs.tag }}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Build plugin archive
+        run: python3 scripts/package-plugin.py --out dist/apkleaks-plugin.zip
+
+      - name: Copy versioned archive
+        run: cp dist/apkleaks-plugin.zip "dist/apkleaks-plugin-${{ steps.version.outputs.tag }}.zip"
+
+      - name: Show archive manifest
+        run: unzip -l dist/apkleaks-plugin.zip | head -8
+
+      - name: Create GitHub Release and upload assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: "apkleaks-skills ${{ steps.version.outputs.version }}"
+          generate_release_notes: true
+          files: |
+            dist/apkleaks-plugin.zip
+            dist/apkleaks-plugin-${{ steps.version.outputs.tag }}.zip

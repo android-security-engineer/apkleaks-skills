@@ -35,3 +35,47 @@ include = ["apkleaks*", "config*"]
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
+
+# ── Developer tooling configuration ──────────────────────────────────────────
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py38"
+# webapp/website are JS/TS; docs/.claude are not Python sources.
+exclude = [".claude", "docs", "skills", "webapp", "website", "references"]
+
+[tool.ruff.lint]
+# Real bug-catchers: pycodestyle errors (E), pyflakes (F), warnings (W),
+# import sorting (I), flake8-bugbear (B). Style-lint rules (UP/SIM/C4) are
+# intentionally omitted to avoid churn on upstream-derived code.
+select = ["E", "F", "W", "I", "B"]
+# E501: line length is enforced by black, not ruff.
+# W191: upstream `apkleaks/` package uses tab indentation (original author's
+#       style) — keep it to avoid a massive diff against upstream.
+# B008: FastAPI uses callable defaults like `File(...)`/`Query(...)` — idiomatic.
+ignore = ["E501", "W191", "B008"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.black]
+# Only format code we own/generated. The upstream `apkleaks/` package and the
+# original root `apkleaks.py` use tab indentation — keep them untouched to
+# preserve a clean diff against upstream APKLeaks.
+target-version = ["py312"]
+line-length = 120
+extend-exclude = "(^apkleaks\\.py$|^apkleaks/)"
+
+[tool.mypy]
+# mypy dropped support for `python_version` < 3.10 (see mypy changelog for 1.x);
+# the runtime floor stays `>=3.8` but the type-check target is 3.10.
+python_version = "3.10"
+ignore_missing_imports = true
+warn_unused_ignores = false
+check_untyped_defs = false
+no_implicit_optional = false
+exclude = ["webapp/src", "website", "docs", "skills", ".claude"]
